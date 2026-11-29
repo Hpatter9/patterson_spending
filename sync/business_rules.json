@@ -54,7 +54,11 @@
     "DEPT OF REVENUE": "Tax Payment",
     "SERVICE CHARGE": "Bank & Payment Fees",
     "MONTHLY FEE": "Bank & Payment Fees",
-    "WIRE FEE": "Bank & Payment Fees"
+    "WIRE FEE": "Bank & Payment Fees",
+    "INTEREST CHARGE": "Interest Expense",
+    "PURCHASE INTEREST": "Interest Expense",
+    "INTEREST CHG": "Interest Expense",
+    "FINANCE CHARGE": "Interest Expense"
   },
   "owner_keywords": [
     "ONLINE TRANSFER",

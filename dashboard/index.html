@@ -303,6 +303,10 @@ small.pct { color: var(--muted); }
 .sg-body p { margin: 0; color: var(--ink-2); font-size: .92rem; }
 .sg-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .pill.sg-hi { background: color-mix(in srgb, var(--warn-fill) 22%, var(--surface)); color: var(--warn); }
+.stmt-bar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: end; justify-content: space-between; }
+.stmt-bar label { display: grid; gap: 4px; font-size: .85rem; color: var(--ink-2); }
+.stmt-dl { display: flex; flex-wrap: wrap; gap: 8px; }
+table.stmt tr.stmt-cat th { background: color-mix(in srgb, var(--accent-soft) 60%, var(--surface)); text-transform: none; letter-spacing: 0; font-size: .88rem; color: var(--ink); padding-top: 8px; padding-bottom: 8px; }
 .toast { position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 8px 14px; border-radius: 8px; font-size: .85rem; z-index: 30; }
 @media (prefers-reduced-motion: no-preference) { .track b, .hbar .bar, .util b { transition: width .3s ease; } }
 </style>
@@ -327,7 +331,7 @@ const NOT_SPENDING = new Set(["Income","Transfer"]);
 // txns = household only; allTxns = every account (last 7 months); bizTxns = business accounts since January 1.
 const SPACES = {
   home: { title: "Patterson Spending", tabs: [["month", "This Month"], ["where", "Where It Goes"], ["worth", "Net Worth & Debt"], ["plan", "Debt Plan"], ["bills", "Bills"], ["rewards", "Rewards"], ["grow", "Grow"], ["fun", "Fun Facts"], ["ask", "Ask"]] },
-  biz: { title: "Get In Tune", sub: "Therapy & coaching for life's big changes", tabs: [["biz:overview", "Overview"], ["biz:invoices", "Invoices"], ["biz:mileage", "Mileage"], ["biz:taxes", "Taxes"], ["biz:setup", "Setup"], ["biz:fun", "Fun Facts"], ["ask", "Ask"]] },
+  biz: { title: "Get In Tune", sub: "Therapy & coaching for life's big changes", tabs: [["biz:overview", "Overview"], ["biz:statements", "Statements"], ["biz:invoices", "Invoices"], ["biz:mileage", "Mileage"], ["biz:taxes", "Taxes"], ["biz:setup", "Setup"], ["biz:fun", "Fun Facts"], ["ask", "Ask"]] },
 };
 const S = { growView: "suggest", rewards: [], rwEdit: null, rwCardEdit: null, rwView: "credits", rwOpen: new Set(), rwLog: null, space: "home", lastTab: { home: "month", biz: "biz:overview" }, chatBy: { home: [], biz: [] }, tab: "month", questions: [], me: null, accounts: [], txns: [], allTxns: [], bizTxns: [], balances: [], budgets: [], bills: [], plan: null, meta: null, db: null, canWrite: true,
   invoices: [], mileage: [], taxPayments: [], bizMeta: null, bizSub: "overview", bizSearch: "", bizTodo: false,
@@ -889,7 +893,7 @@ async function savePlan(kind, lines, msg) {
 
 /* ---------- business ---------- */
 const BIZ_INCOME = ["Contract Income","Private Pay","Groups & Workshops","Training & Supervision","Program Sales","Other Income"];
-const BIZ_EXPENSE = ["Instruments & Equipment","Music & Licensing","Therapy Supplies","Continuing Education","Certification & Licensing","Memberships","Liability Insurance","Software & Apps","Marketing & Website","Rent & Space","Contractors","Phone & Internet","Travel & Meals","Bank & Payment Fees","Office Supplies","Other Expense"];
+const BIZ_EXPENSE = ["Instruments & Equipment","Music & Licensing","Therapy Supplies","Continuing Education","Certification & Licensing","Memberships","Liability Insurance","Software & Apps","Marketing & Website","Rent & Space","Contractors","Phone & Internet","Travel & Meals","Bank & Payment Fees","Office Supplies","Business Coaching","Legal & Accounting","Interest Expense","Vehicle Expenses","Other Expense"];
 const BIZ_CATEGORIES = [...BIZ_INCOME, ...BIZ_EXPENSE, "Owner Draw", "Owner Contribution", "Tax Payment", "Transfer", "Uncategorized"];
 const SHARED = "Shared";
 // Get In Tune's services, grouped from getintunemusictherapy.com. Editable in Setup.
@@ -1602,7 +1606,7 @@ function viewBizFun() {
 
 function viewBiz() {
   const note = !bizIds().length && S.bizSub !== "setup" ? `<div class="notice">Mark Get In Tune's bank accounts and cards in <button class="btn link" style="padding:0;color:var(--accent);font-weight:600" data-bizsub="setup">Setup</button> to fill in income and expenses. Invoices and mileage work right away.</div>` : "";
-  const v = { overview: viewBizOverview, invoices: viewInvoices, mileage: viewMileage, taxes: viewTaxes, setup: viewBizSetup, fun: viewBizFun }[S.bizSub] || viewBizOverview;
+  const v = { overview: viewBizOverview, statements: viewStatements, invoices: viewInvoices, mileage: viewMileage, taxes: viewTaxes, setup: viewBizSetup, fun: viewBizFun }[S.bizSub] || viewBizOverview;
   return note + v();
 }
 
@@ -1788,6 +1792,146 @@ function viewTaxes() {
     </form>
     ${manual.length ? `<table><tbody>${manual.map(p => `<tr><td>Q${p.quarter}</td><td>${fmtDay(p.date)}</td><td class="num">${usd.format(+p.amount || 0)}</td><td class="num">${removeBtn(`taxPayments/${p.id}`, "payment")}</td></tr>`).join("")}</tbody></table>` : ""}
   </section>` : ""}`;
+}
+
+/* ---------- statements ---------- */
+// A monthly (or year-to-date) cash statement for her accountant, built from the business accounts' transactions:
+// money in by category, money out by category, every transaction itemized. Nothing is stored; downloads are made in the browser.
+const STMT_PDF_LIBS = [ // each with a backup copy
+  ["https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js", "https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"],
+  ["https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js", "https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"]];
+function stmtPeriods() {
+  const months = lastMonths(today.getMonth() + 1).filter(m => m >= yearStart.slice(0, 7)).reverse();
+  return [...months.map(m => ({ key: m, label: monthName(m) + (m === thisMonth ? " (so far)" : ""), from: `${m}-01`, to: `${m}-31` })),
+    { key: "ytd", label: `${year} so far`, from: yearStart, to: todayKey }];
+}
+function stmtPeriod() {
+  const ps = stmtPeriods();
+  return ps.find(p => p.key === S.stmtKey) || ps.find(p => p.key === monthsBack(1)[0]) || ps[0];
+}
+function stmtData(from, to) {
+  const acct = new Map(S.accounts.map(a => [a.id, a]));
+  const item = t => { const a = acct.get(t.accountId);
+    return { date: t.date, what: t.payee || t.description || "", acct: a ? `${a.name}${a.last4 ? " ·" + a.last4 : ""}` : "", amount: t.amount, pending: !!t.pending }; };
+  const ids = new Set(bizIds());
+  const group = (cats, pick) => cats.map(c => { const items = S.bizTxns.filter(t => ids.has(t.accountId) && t.date >= from && t.date <= to && pick(t, c)).map(item).sort((x, y) => x.date < y.date ? -1 : 1);
+    return { cat: c, items, total: items.reduce((s, i) => s + i.amount, 0) }; }).filter(g => g.items.length);
+  const byCat = (t, c) => t.category === c;
+  const r = {
+    receipts: group(BIZ_INCOME, byCat),
+    payments: group(BIZ_EXPENSE, byCat),
+    taxes: group(["Tax Payment"], byCat),
+    owner: group(["Owner Draw", "Owner Contribution"], byCat),
+    transfers: group(["Transfer"], byCat),
+    todo: group(["Needs a category"], t => bizKind(t) === "todo"),
+  };
+  const sumG = gs => gs.reduce((s, g) => s + g.total, 0);
+  r.totalIn = sumG(r.receipts); r.totalOut = -sumG(r.payments); r.totalTax = -sumG(r.taxes); r.totalOwner = sumG(r.owner);
+  r.net = r.totalIn - r.totalOut; r.change = r.net - r.totalTax + r.totalOwner + sumG(r.transfers) + sumG(r.todo);
+  const rate = +biz().mileageRate || 0;
+  r.trips = S.mileage.filter(m => m.date >= from && m.date <= to).sort((x, y) => x.date < y.date ? -1 : 1);
+  r.miles = r.trips.reduce((s, m) => s + (+m.miles || 0), 0); r.mileage = r.miles * rate; r.rate = rate;
+  // Business cash on hand from the daily balance snapshots, when the history reaches back far enough.
+  const cashIds = S.accounts.filter(a => a.business && isAsset(a)).map(a => a.id);
+  const snapAt = key => S.balances.filter(b => b.date <= key && cashIds.some(id => b.balances?.[id] != null)).sort((x, y) => x.date < y.date ? 1 : -1)[0];
+  const cashOf = b => b ? { date: b.date, v: cashIds.reduce((s, id) => s + (+b.balances[id] || 0), 0) } : null;
+  r.cashStart = cashOf(snapAt(addDays(from, -1))); r.cashEnd = cashOf(snapAt(to < todayKey ? to : todayKey));
+  r.count = [r.receipts, r.payments, r.taxes, r.owner, r.transfers, r.todo].flat().reduce((s, g) => s + g.items.length, 0);
+  return r;
+}
+const STMT_SECTIONS = [["receipts", "Money in"], ["payments", "Money out"], ["taxes", "Tax payments"], ["owner", "Owner's pay and contributions"], ["transfers", "Moves between business accounts"], ["todo", "Needs a category"]];
+function stmtGroupHtml(g, sign) {
+  return `<tbody><tr class="stmt-cat"><th colspan="3">${esc(g.cat)}</th><th class="num">${usd.format(sign * g.total)}</th></tr>
+    ${g.items.map(i => `<tr><td>${fmtDay(i.date)}</td><td class="payee">${esc(i.what)}${i.pending ? " <small style=\"display:inline\">· pending</small>" : ""}</td><td><small style="display:inline">${esc(i.acct)}</small></td><td class="num">${usd.format(sign * i.amount)}</td></tr>`).join("")}</tbody>`;
+}
+function viewStatements() {
+  const per = stmtPeriod(), r = stmtData(per.from, per.to);
+  const sec = (key, title, sign, note) => r[key].length ? `<section class="panel">
+      <div class="panel-head"><h2>${title}</h2><p>${note || ""}</p></div>
+      <div class="scroll"><table class="stmt"><thead><tr><th>Date</th><th>Description</th><th>Account</th><th class="num">Amount</th></tr></thead>
+      ${r[key].map(g => stmtGroupHtml(g, sign)).join("")}</table></div></section>` : "";
+  return `
+  <section class="panel">
+    <div class="stmt-bar">
+      <label>Statement for <select id="stmtPeriod">${stmtPeriods().map(p => `<option value="${p.key}" ${p.key === per.key ? "selected" : ""}>${esc(p.label)}</option>`).join("")}</select></label>
+      <span class="stmt-dl"><button class="btn primary" data-stmt-dl="pdf">Download PDF</button><button class="btn" data-stmt-dl="csv">Download spreadsheet</button></span>
+    </div>
+    ${r.todo.length ? `<div class="notice warn-notice"><b>${plural(r.todo[0].items.length, "transaction")} still need${r.todo[0].items.length === 1 ? "s" : ""} a category.</b> Pick them on <button class="btn link" style="padding:0;color:var(--accent);font-weight:600" data-bizsub="overview">Overview</button> (tick “Needs a category”), so the statement sorts them.</div>` : ""}
+    ${r.count ? "" : `<p class="empty">No business transactions in this period${bizIds().length ? "" : ". Mark Get In Tune's accounts in Setup first"}.</p>`}
+  </section>
+  <div class="figures">
+    <div class="fig"><div class="label">Money in</div><div class="value">${usd0.format(r.totalIn)}</div><div class="sub">${plural(r.receipts.reduce((s, g) => s + g.items.length, 0), "deposit")}</div></div>
+    <div class="fig"><div class="label">Money out</div><div class="value">${usd0.format(r.totalOut)}</div><div class="sub">${plural(r.payments.reduce((s, g) => s + g.items.length, 0), "expense")}</div></div>
+    <div class="fig"><div class="label">Profit</div><div class="value ${r.net < 0 ? "s-crit" : ""}">${usd0.format(r.net)}</div><div class="sub">Before taxes${r.mileage ? ` and ${usd0.format(r.mileage)} mileage` : ""}</div></div>
+    <div class="fig"><div class="label">Business cash</div><div class="value">${r.cashEnd ? usd0.format(r.cashEnd.v) : "—"}</div><div class="sub">${r.cashEnd ? `On ${fmtDay(r.cashEnd.date)}${r.cashStart ? ` · ${usd0.format(r.cashStart.v)} on ${fmtDay(r.cashStart.date)}` : ""}` : "Needs daily balance history"}</div></div>
+  </div>
+  ${sec("receipts", "Money in", 1, usd.format(r.totalIn))}
+  ${sec("payments", "Money out", -1, usd.format(r.totalOut))}
+  ${sec("taxes", "Tax payments", -1, usd.format(r.totalTax))}
+  ${sec("owner", "Owner's pay and contributions", 1, "Money moved between Get In Tune and household accounts")}
+  ${sec("transfers", "Moves between business accounts", 1, "Not income or expenses")}
+  ${sec("todo", "Needs a category", 1, "Not counted until sorted")}
+  ${r.trips.length ? `<section class="panel"><div class="panel-head"><h2>Mileage</h2><p>${r.miles.toLocaleString()} miles × ${usd.format(r.rate)} = ${usd.format(r.mileage)} · not cash, for taxes</p></div>
+    <div class="scroll"><table><thead><tr><th>Date</th><th>Purpose</th><th class="num">Miles</th><th class="num">Deduction</th></tr></thead><tbody>${r.trips.map(m => `<tr><td>${fmtDay(m.date)}</td><td class="payee">${esc(m.purpose)}</td><td class="num">${(+m.miles || 0).toLocaleString()}</td><td class="num">${usd.format((+m.miles || 0) * r.rate)}</td></tr>`).join("")}</tbody></table></div></section>` : ""}
+  <p class="privacy">Cash basis, from Get In Tune's bank and card accounts. Amounts out are shown as positive numbers. Refunds show as negative amounts in their category.</p>`;
+}
+// Spreadsheet text guards: a cell starting with = + - @ would run as a formula in Excel or Sheets.
+const csvCell = v => { if (typeof v === "number") return v.toFixed(2); let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+function stmtRows(per, r) { // one flat list of rows for both downloads
+  const rows = [];
+  rows.push(["Get In Tune statement", per.label], ["Period", `${per.from} to ${per.to < todayKey ? per.to.replace(/-31$/, "-" + new Date(+per.to.slice(0, 4), +per.to.slice(5, 7), 0).getDate()) : todayKey}`], []);
+  rows.push(["Summary"], ["Money in", "", "", "", r.totalIn], ["Money out", "", "", "", r.totalOut], ["Profit before taxes", "", "", "", r.net]);
+  if (r.totalTax) rows.push(["Tax payments", "", "", "", r.totalTax]);
+  if (r.totalOwner) rows.push(["Owner's pay (-) and contributions (+)", "", "", "", r.totalOwner]);
+  if (r.mileage) rows.push([`Mileage deduction (${r.miles} mi × ${r.rate})`, "", "", "", r.mileage]);
+  if (r.cashStart) rows.push([`Business cash on ${r.cashStart.date}`, "", "", "", r.cashStart.v]);
+  if (r.cashEnd) rows.push([`Business cash on ${r.cashEnd.date}`, "", "", "", r.cashEnd.v]);
+  for (const [key, title] of STMT_SECTIONS) { const sign = key === "payments" || key === "taxes" ? -1 : 1;
+    if (!r[key].length) continue;
+    rows.push([], [title.toUpperCase()], ["Category", "Date", "Description", "Account", "Amount"]);
+    for (const g of r[key]) { for (const i of g.items) rows.push([g.cat, i.date, i.what + (i.pending ? " (pending)" : ""), i.acct, sign * i.amount]); rows.push([`Total ${g.cat}`, "", "", "", sign * g.total]); }
+  }
+  if (r.trips.length) { rows.push([], ["MILEAGE"], ["Date", "Purpose", "Miles", "", "Deduction"]); for (const m of r.trips) rows.push([m.date, m.purpose, String(+m.miles || 0), "", (+m.miles || 0) * r.rate]); }
+  return rows;
+}
+const loadScript = src => new Promise((ok, no) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+async function stmtPdf(per, r) {
+  for (const [src, backup] of STMT_PDF_LIBS) await loadScript(src).catch(() => loadScript(backup));
+  const { jsPDF } = window.jspdf, doc = new jsPDF({ unit: "pt", format: "letter" }), money = v => usd.format(v);
+  doc.setFont("helvetica", "bold"); doc.setFontSize(16); doc.text("Get In Tune: statement", 40, 48);
+  doc.setFont("helvetica", "normal"); doc.setFontSize(10); doc.text(`${per.label} · cash basis · made ${fmtDay(todayKey)}, ${year}`, 40, 64);
+  const summary = [["Money in", money(r.totalIn)], ["Money out", money(r.totalOut)], ["Profit before taxes", money(r.net)]];
+  if (r.totalTax) summary.push(["Tax payments", money(r.totalTax)]);
+  if (r.totalOwner) summary.push(["Owner's pay (-) and contributions (+)", money(r.totalOwner)]);
+  if (r.mileage) summary.push([`Mileage deduction (${r.miles.toLocaleString()} mi × ${money(r.rate)})`, money(r.mileage)]);
+  if (r.cashStart) summary.push([`Business cash on ${r.cashStart.date}`, money(r.cashStart.v)]);
+  if (r.cashEnd) summary.push([`Business cash on ${r.cashEnd.date}`, money(r.cashEnd.v)]);
+  doc.autoTable({ startY: 78, body: summary, theme: "plain", styles: { fontSize: 10 }, columnStyles: { 1: { halign: "right", fontStyle: "bold" } }, tableWidth: 320 });
+  for (const [key, title] of STMT_SECTIONS) { const sign = key === "payments" || key === "taxes" ? -1 : 1;
+    if (!r[key].length) continue;
+    const body = [];
+    for (const g of r[key]) { body.push([{ content: g.cat, colSpan: 3, styles: { fontStyle: "bold", fillColor: [238, 240, 246] } }, { content: money(sign * g.total), styles: { fontStyle: "bold", halign: "right", fillColor: [238, 240, 246] } }]);
+      for (const i of g.items) body.push([i.date, i.what + (i.pending ? " (pending)" : ""), i.acct.replace(" ·", " #"), { content: money(sign * i.amount), styles: { halign: "right" } }]); }
+    doc.autoTable({ startY: doc.lastAutoTable.finalY + 22, head: [[{ content: title, colSpan: 4 }]], body, theme: "grid", styles: { fontSize: 8.5, cellPadding: 3 },
+      headStyles: { fillColor: [53, 44, 115] }, columnStyles: { 0: { cellWidth: 62 }, 2: { cellWidth: 110 }, 3: { cellWidth: 72 } } });
+  }
+  if (r.trips.length) doc.autoTable({ startY: doc.lastAutoTable.finalY + 22, head: [["Mileage", "Purpose", "Miles", "Deduction"]], body: r.trips.map(m => [m.date, m.purpose, String(+m.miles || 0), { content: money((+m.miles || 0) * r.rate), styles: { halign: "right" } }]),
+    theme: "grid", styles: { fontSize: 8.5, cellPadding: 3 }, headStyles: { fillColor: [53, 44, 115] } });
+  return doc.output("arraybuffer");
+}
+async function stmtDownload(kind) {
+  const per = stmtPeriod(), r = stmtData(per.from, per.to);
+  const dl = await window.claude?.use?.("downloads");
+  if (!dl) return toast("Downloads aren't available in this view.");
+  try {
+    const name = `Get In Tune statement ${per.key === "ytd" ? `${year} year to date` : per.key}`;
+    const data = kind === "pdf" ? await stmtPdf(per, r) : "﻿" + stmtRows(per, r).map(row => row.map(csvCell).join(",")).join("\r\n");
+    await dl.save({ filename: `${name}.${kind}`, data });
+    toast("Saved");
+  } catch (e) {
+    if (e?.code === "declined") return;
+    toast(e?.code === "rate_limited" ? "A download is already waiting for you." : kind === "pdf" && !e?.code ? "Couldn't make the PDF. Check your connection and try again." : "Couldn't save the file.");
+  }
 }
 
 function viewBizSetup() {
@@ -2270,6 +2414,7 @@ app.addEventListener("click", e => {
     else { rm.dataset.confirm = "1"; rm.textContent = "Confirm remove"; rm.style.color = "var(--crit)"; }
     return;
   }
+  const sd = e.target.closest("[data-stmt-dl]"); if (sd) { sd.disabled = true; stmtDownload(sd.dataset.stmtDl).finally(() => { sd.disabled = false; }); return; }
   const pd = e.target.closest("[data-plan-del]");
   if (pd) { const [kind, id] = pd.dataset.planDel.split("|"); savePlan(kind, planLines(kind).filter(l => l.id !== id), "Removed"); return; }
   const delA = e.target.closest("[data-del-acct]");
@@ -2319,6 +2464,7 @@ app.addEventListener("change", e => {
     if (field === "name" && !v) return;
     savePlan(kind, planLines(kind).map(l => l.id === id ? { ...l, [field]: v } : l), "Saved"); return;
   }
+  if (t.id === "stmtPeriod") { S.stmtKey = t.value; render(true); return; }
   if (t.dataset.acct) {
     let v = t.type === "checkbox" ? t.checked : t.value === "" ? null : t.type === "date" ? t.value : parseFloat(t.value);
     if (v != null && t.dataset.field === "dueDay") v = Math.min(31, Math.max(1, Math.round(v)));
