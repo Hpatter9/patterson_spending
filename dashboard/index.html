@@ -326,10 +326,10 @@ const CATEGORIES = ["Groceries","Dining","Shopping","Gas","Transportation","Util
 const NOT_SPENDING = new Set(["Income","Transfer"]);
 // txns = household only; allTxns = every account (last 7 months); bizTxns = business accounts since January 1.
 const SPACES = {
-  home: { title: "Patterson Spending", tabs: [["month", "This Month"], ["where", "Where It Goes"], ["worth", "Net Worth & Debt"], ["bills", "Bills"], ["rewards", "Rewards"], ["grow", "Grow"], ["fun", "Fun Facts"], ["ask", "Ask"]] },
+  home: { title: "Patterson Spending", tabs: [["month", "This Month"], ["where", "Where It Goes"], ["worth", "Net Worth & Debt"], ["plan", "Debt Plan"], ["bills", "Bills"], ["rewards", "Rewards"], ["grow", "Grow"], ["fun", "Fun Facts"], ["ask", "Ask"]] },
   biz: { title: "Get In Tune", sub: "Therapy & coaching for life's big changes", tabs: [["biz:overview", "Overview"], ["biz:invoices", "Invoices"], ["biz:mileage", "Mileage"], ["biz:taxes", "Taxes"], ["biz:setup", "Setup"], ["biz:fun", "Fun Facts"], ["ask", "Ask"]] },
 };
-const S = { growView: "suggest", rewards: [], rwEdit: null, rwCardEdit: null, rwView: "credits", rwOpen: new Set(), rwLog: null, space: "home", lastTab: { home: "month", biz: "biz:overview" }, chatBy: { home: [], biz: [] }, tab: "month", questions: [], me: null, accounts: [], txns: [], allTxns: [], bizTxns: [], balances: [], budgets: [], bills: [], meta: null, db: null, canWrite: true,
+const S = { growView: "suggest", rewards: [], rwEdit: null, rwCardEdit: null, rwView: "credits", rwOpen: new Set(), rwLog: null, space: "home", lastTab: { home: "month", biz: "biz:overview" }, chatBy: { home: [], biz: [] }, tab: "month", questions: [], me: null, accounts: [], txns: [], allTxns: [], bizTxns: [], balances: [], budgets: [], bills: [], plan: null, meta: null, db: null, canWrite: true,
   invoices: [], mileage: [], taxPayments: [], bizMeta: null, bizSub: "overview", bizSearch: "", bizTodo: false,
   ready: { accounts: false, txns: false }, sample: undefined, sampleTools: false, chat: [], draft: "", asking: null, whereMonth: null, search: "", catFilter: "", error: null };
 
@@ -347,7 +347,7 @@ const daysInMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDa
 
 try { const sp = localStorage.getItem("ps-space"); if (SPACES[sp]) S.space = sp; const lt = JSON.parse(localStorage.getItem("ps-lasttab") || "null"); if (lt) Object.assign(S.lastTab, lt); } catch (e) {}
 if (/^#(biz|getintune)$/.test(location.hash)) S.space = "biz";
-else if (/^#(month|where|worth|bills|rewards|grow|fun)$/.test(location.hash)) { S.space = "home"; S.lastTab.home = location.hash.slice(1); }
+else if (/^#(month|where|worth|plan|bills|rewards|grow|fun)$/.test(location.hash)) { S.space = "home"; S.lastTab.home = location.hash.slice(1); }
 function setTab(key) { // "month" | "ask" | "biz:invoices" ...
   S.lastTab[S.space] = key;
   if (key.startsWith("biz:")) { S.tab = "biz"; S.bizSub = key.slice(4); } else S.tab = key;
@@ -749,6 +749,142 @@ function viewBills() {
       <button class="btn primary" type="submit">Add bill</button>
     </form>
   </section>` : ""}`;
+}
+
+/* ---------- debt plan ---------- */
+// Every card and loan, household and Get In Tune, in one family plan. On each account doc:
+// `payment` = minimum monthly payment, `apr` = rate now, `payInFull` = statement paid off every month (not debt),
+// and for a 0% promo: `promoEnd` (YYYY-MM-DD), `regApr` (rate once it ends), `promoAmt` (part on the promo; blank = whole balance).
+// The monthly plan (expected income and spending) is meta/plan: { income: [{id, name, amount}], spending: [...] }.
+const planLines = kind => (S.plan?.[kind] || []).filter(l => l && l.id);
+const lineSum = kind => planLines(kind).reduce((t, l) => t + (+l.amount || 0), 0);
+const debtAccts = () => S.accounts.filter(isLiability);
+const numOr = (v, d = null) => v === "" || v == null || isNaN(+v) ? d : +v;
+function debtInfo(a) {
+  const bal = Math.max(0, -(+a.balance || 0)), min = Math.min(bal, numOr(a.payment, 0));
+  const days = a.promoEnd ? daysBetween(todayKey, a.promoEnd) : null;
+  const live = days != null && days > 0, ended = days != null && days <= 0;
+  const promoBal = live ? Math.min(bal, numOr(a.promoAmt, bal)) : 0, interestBal = bal - promoBal;
+  const reg = numOr(a.regApr), now = numOr(a.apr) ?? (a.type === "credit" ? cardTerms(a).apr : null);
+  // The rate on the part that charges interest: after a promo ends (or on the part not on it), the regular rate.
+  const rate = interestBal <= 0 ? 0 : (live || ended) ? (reg ?? now ?? 0) : (now ?? 0);
+  const months = live ? Math.max(1, Math.floor(days / 30.44)) : null;
+  return { a, bal, min, days, live, ended, promoBal, interestBal, rate, reg, months, need: live ? promoBal / months : 0 };
+}
+// Minimums first. Extra goes to balances charging interest, highest rate first (issuers put payments above the minimum
+// on the highest-rate part). Then to 0% promos, nearest deadline first, up to the monthly amount that clears each in time.
+// Anything left goes to the nearest promo, then to the smallest remaining balance.
+function debtPlan() {
+  const inc = lineSum("income"), out = lineSum("spending");
+  const all = debtAccts().map(debtInfo), list = all.filter(d => !d.a.payInFull && d.bal > 0), payInFull = all.filter(d => d.a.payInFull);
+  const mins = list.reduce((t, d) => t + d.min, 0), avail = inc - out - mins;
+  let extra = Math.max(0, avail);
+  const extraBy = new Map(), toInt = new Map(), why = new Map();
+  const give = (d, amt, reason, intPart) => { if (amt < 0.5) return 0; amt = Math.round(amt * 100) / 100;
+    extraBy.set(d, (extraBy.get(d) || 0) + amt); if (intPart) toInt.set(d, (toInt.get(d) || 0) + amt);
+    if (!why.has(d)) why.set(d, reason); extra -= amt; return amt; };
+  const roomOf = d => Math.max(0, d.bal - d.min - (extraBy.get(d) || 0));
+  for (const d of list.filter(d => d.interestBal > 0 && d.rate > 0).sort((x, y) => y.rate - x.rate)) {
+    if (extra < 0.5) break; give(d, Math.min(extra, d.interestBal, roomOf(d)), `Highest rate: ${d.rate}% APR`, true);
+  }
+  const promos = list.filter(d => d.live).sort((x, y) => x.days - y.days);
+  for (const d of promos) { if (extra < 0.5) break; give(d, Math.min(extra, Math.max(0, d.need - d.min), roomOf(d)), `Keeps the 0% payoff on pace for ${fmtDay(d.a.promoEnd)}`); }
+  for (const d of [...promos, ...list.filter(d => !d.live).sort((x, y) => x.bal - y.bal)]) { if (extra < 0.5) break; give(d, Math.min(extra, roomOf(d)), d.live ? "Leftover: nearest 0% deadline" : "Leftover: smallest balance"); }
+  const rows = list.map(d => { const x = extraBy.get(d) || 0, pay = d.min + x;
+    const promoPaid = pay - (toInt.get(d) || 0);
+    const leftAtEnd = d.live ? Math.max(0, d.promoBal - promoPaid * d.months) : 0;
+    return { ...d, extra: x, pay, why: why.get(d) || "", promoPaid, short: d.live ? Math.max(0, d.need - promoPaid) : 0, leftAtEnd }; })
+    .sort((x, y) => y.extra - x.extra || y.rate - x.rate || y.bal - x.bal);
+  return { inc, out, mins, avail, rows, payInFull, left: extra, owed: list.reduce((t, d) => t + d.bal, 0) };
+}
+const lastMonthLeft = () => { const m = monthsBack(1)[0]; return m ? { m, inc: incomeFor(m), out: total(spendByCat(m)) } : null; };
+function promoAlerts(p) {
+  return p.rows.filter(r => r.ended && r.bal > 0).map(r => `${esc(r.a.name)}${r.a.last4 ? " ·" + esc(r.a.last4) : ""}'s 0% promo ended ${fmtDay(r.a.promoEnd)}`);
+}
+const debtName = a => `${esc(a.name)}${a.last4 ? ` <small style="display:inline">·${esc(a.last4)}</small>` : ""}${a.business ? ` <span class="pill">Get In Tune</span>` : ""}`;
+function acctDate(a, field, label) {
+  const v = a[field] || "";
+  return S.canWrite ? `<label>${label} <input type="date" id="${field}-${esc(a.id)}" data-acct="${esc(a.id)}" data-field="${field}" value="${esc(v)}"></label>` : (v ? `<span>${label} ${esc(fmtDay(v))}</span>` : "");
+}
+function planLineRows(kind) {
+  const ls = planLines(kind);
+  if (!ls.length) return `<p class="empty">Nothing here yet.</p>`;
+  return ls.map(l => S.canWrite ? `<div class="acct"><div class="edit">
+      <label>Name <input id="pl-n-${esc(l.id)}" maxlength="60" data-plan-line="${kind}|${esc(l.id)}|name" value="${esc(l.name)}"></label>
+      <label>$ / month <input type="number" step="any" min="0" inputmode="decimal" id="pl-a-${esc(l.id)}" data-plan-line="${kind}|${esc(l.id)}|amount" value="${esc(l.amount ?? "")}"></label>
+      <button class="btn link" data-plan-del="${kind}|${esc(l.id)}" aria-label="Remove ${esc(l.name)}">Remove</button></div></div>`
+    : `<div class="acct"><div>${esc(l.name)}</div><div class="num">${usd0.format(+l.amount || 0)}</div></div>`).join("");
+}
+function viewPlan() {
+  const p = debtPlan(), lm = lastMonthLeft(), promos = p.rows.filter(r => r.live).sort((x, y) => x.days - y.days);
+  const alerts = promoAlerts(p), hasPlan = planLines("income").length + planLines("spending").length > 0;
+  const promoTotal = promos.reduce((t, r) => t + r.promoBal, 0), charging = p.rows.filter(r => r.interestBal > 0 && r.rate > 0);
+  const missing = p.rows.filter(r => numOr(r.a.payment) == null).length;
+  const table = p.rows.length ? `<div class="scroll"><table><thead><tr><th>Debt</th><th class="num">Owed</th><th class="num">Rate</th><th class="num">Minimum</th><th class="num">Extra</th><th class="num">Pay</th></tr></thead><tbody>${p.rows.map(r => `<tr>
+      <td>${debtName(r.a)}${r.why ? `<div class="row-note">${esc(r.why)}</div>` : ""}</td>
+      <td class="num">${usd0.format(r.bal)}</td>
+      <td class="num">${r.live && r.interestBal <= 0 ? "0% now" : r.ended && r.reg == null ? `<span class="s-crit">check</span>` : r.rate ? `${r.rate}%` : "0%"}</td>
+      <td class="num">${numOr(r.a.payment) != null ? usd0.format(r.min) : `<span class="s-warn">add</span>`}</td>
+      <td class="num">${r.extra ? `<b class="s-good">+${usd0.format(r.extra)}</b>` : "—"}</td>
+      <td class="num"><b>${usd0.format(r.pay)}</b></td></tr>`).join("")}</tbody></table></div>` : `<p class="empty">No card or loan balances yet. They appear here after the bank sync.</p>`;
+  const promoHtml = promos.length ? promos.map(r => `<div class="acct"><div>${debtName(r.a)}<div class="row-note">${usd0.format(r.promoBal)} at 0% until ${fmtDay(r.a.promoEnd)}, ${new Date(r.a.promoEnd + "T12:00").getFullYear()} · about ${plural(r.months, "payment")} left</div>
+      <div class="row-note">${r.short < 1 ? `<span class="s-good">On track:</span> ${usd0.format(r.promoPaid)}/month clears it in time.`
+        : `<span class="${r.days <= 120 ? "s-crit" : "s-warn"}">Short ${usd0.format(r.short)}/month.</span> Clearing it in time takes ${usd0.format(r.need)}/month; this plan pays ${usd0.format(r.promoPaid)}. About ${usd0.format(r.leftAtEnd)} would be left when the 0% ends${r.reg ? `, then charge ${r.reg}%` : `. Add the rate it switches to below`}.`}</div></div>
+      <div class="num"><b>${usd0.format(r.need)}</b><div class="row-note">needed / month</div></div></div>`).join("") : `<p class="empty">No 0% promos entered. Add a promo end date to a card below.</p>`;
+  const debtEdit = debtAccts().map(a => { const d = debtInfo(a);
+    return `<div class="acct"><div>${debtName(a)}${a.payInFull ? ` <span class="pill">Paid in full monthly</span>` : ""}</div><div class="num">${usd0.format(d.bal)}</div>
+      <div class="edit">${acctEdit(a, "payment", "Minimum $")}${acctEdit(a, "apr", "APR now", "%")}${acctDate(a, "promoEnd", "0% ends")}${acctEdit(a, "regApr", "APR after", "%")}${acctEdit(a, "promoAmt", "On 0% $")}
+      ${S.canWrite ? `<label><input type="checkbox" id="pif-${esc(a.id)}" data-acct="${esc(a.id)}" data-field="payInFull" ${a.payInFull ? "checked" : ""} style="width:auto"> Paid in full monthly</label>` : ""}</div>
+      ${d.ended && d.bal > 0 ? `<div class="row-note s-crit">The 0% ended ${fmtDay(a.promoEnd)}. Check the rate on a statement and update APR now, or clear the end date.</div>` : ""}</div>`; }).join("");
+  return `
+  ${alerts.length ? `<div class="notice crit"><b>${alerts.join(". ")}.</b> That balance may be charging interest now. Check the card's app or statement, then update it under Debts below.</div>` : ""}
+  <div class="figures">
+    <div class="fig"><div class="label">Extra for debt / month</div><div class="value ${p.avail < 0 ? "s-crit" : ""}">${hasPlan ? usd0.format(p.avail) : "—"}</div><div class="sub">${hasPlan ? `${usd0.format(p.inc)} in − ${usd0.format(p.out)} spending − ${usd0.format(p.mins)} minimums` : "Fill in your monthly plan below"}</div></div>
+    <div class="fig"><div class="label">Total owed</div><div class="value">${usd0.format(p.owed)}</div><div class="sub">${plural(p.rows.length, "debt")}${charging.length ? ` · ${usd0.format(charging.reduce((t, r) => t + r.interestBal, 0))} charging interest` : ""}</div></div>
+    <div class="fig"><div class="label">On 0% promos</div><div class="value">${usd0.format(promoTotal)}</div><div class="sub">${promos.length ? `Next ends ${fmtDay(promos[0].a.promoEnd)}` : "None entered"}</div></div>
+    <div class="fig"><div class="label">Left over last month</div><div class="value ${lm && lm.inc - lm.out < 0 ? "s-crit" : ""}">${lm && (lm.inc || lm.out) ? usd0.format(lm.inc - lm.out) : "—"}</div><div class="sub">${lm ? `${monthName(lm.m, "short")}, from the household accounts` : ""}</div></div>
+  </div>
+  <section class="panel">
+    <div class="panel-head"><h2>Pay this month</h2><p>${!hasPlan ? "Minimums only until the monthly plan is filled in" : p.avail < 0 ? `<span class="s-crit">The plan is ${usd0.format(-p.avail)} short of the minimums</span>` : "Minimums first, then extra to the highest rate, then to the nearest 0% deadline"}</p></div>
+    ${missing ? `<div class="notice">${plural(missing, "debt")} ${missing === 1 ? "has" : "have"} no minimum payment yet. Add them under Debts below so the plan counts them.</div>` : ""}
+    ${table}
+    ${p.left >= 1 ? `<p class="privacy">${usd0.format(p.left)} more than every balance needs this month.</p>` : ""}
+  </section>
+  <div class="cols">
+    <section class="panel">
+      <div class="panel-head"><h2>0% deadlines</h2><p>What it takes to clear each promo before interest starts</p></div>
+      ${promoHtml}
+    </section>
+    <section class="panel">
+      <div class="panel-head"><h2>Monthly plan</h2><p>What you expect each month. Change it any time.</p></div>
+      <h3>Money in · ${usd0.format(p.inc)}</h3>${planLineRows("income")}
+      <h3>Spending · ${usd0.format(p.out)}</h3>${planLineRows("spending")}
+      ${S.canWrite ? `<form class="add" id="planForm">
+        <label>Type<select id="planKind"><option value="spending">Spending</option><option value="income">Money in</option></select></label>
+        <label>Name<input id="planName" required maxlength="60" placeholder="Rent and car"></label>
+        <label>$ / month<input id="planAmt" type="number" min="0" step="0.01" required placeholder="1250"></label>
+        <button class="btn primary" type="submit">Add</button></form>` : ""}
+      <p class="privacy">Money in is after taxes. Leave card payments out of spending: the minimums come from Debts below.</p>
+    </section>
+  </div>
+  <section class="panel">
+    <div class="panel-head"><h2>Debts</h2><p>Banks don't send minimums or promo dates, so they're typed in here</p></div>
+    ${debtEdit || `<p class="empty">No cards or loans yet.</p>`}
+    ${p.payInFull.length ? `<p class="privacy">${plural(p.payInFull.length, "card")} marked paid in full monthly ${p.payInFull.length === 1 ? "is" : "are"} left out of the plan.</p>` : ""}
+    <p class="privacy">General guidance from your own numbers, not financial advice.</p>
+  </section>`;
+}
+function planSnapshot() { // for Ask
+  const p = debtPlan(), lines = [];
+  if (planLines("income").length || planLines("spending").length) {
+    lines.push(`Monthly plan: ${usd0.format(p.inc)} in (after taxes) − ${usd0.format(p.out)} planned spending − ${usd0.format(p.mins)} debt minimums = ${usd0.format(p.avail)} extra for debt.`);
+    for (const k of ["income", "spending"]) for (const l of planLines(k)) lines.push(`- ${k === "income" ? "in" : "out"}: ${l.name} ${usd0.format(+l.amount || 0)}/mo`);
+  }
+  for (const r of p.rows) lines.push(`- ${r.a.name}${r.a.last4 ? " ·" + r.a.last4 : ""}: owes ${usd0.format(r.bal)}, minimum ${usd0.format(r.min)}, plan pays ${usd0.format(r.pay)}${r.live ? `; ${usd0.format(r.promoBal)} at 0% until ${r.a.promoEnd}${r.reg ? ` then ${r.reg}%` : ""}, needs ${usd0.format(r.need)}/mo to clear in time` : r.ended ? `; 0% promo ENDED ${r.a.promoEnd}` : ""}${r.interestBal > 0 && r.rate ? `; ${usd0.format(r.interestBal)} charging ${r.rate}%` : ""}`);
+  return lines;
+}
+async function savePlan(kind, lines, msg) {
+  write(db => S.plan ? db.doc("meta/plan").update({ [kind]: lines }) : db.doc("meta/plan").set({ income: [], spending: [], [kind]: lines }), msg);
 }
 
 /* ---------- business ---------- */
@@ -1192,6 +1328,10 @@ function suggestions() {
       `It's carrying ${usd0.format(-top.a.balance)}${top.apr ? ` at about ${top.apr}% APR` : ""}${top.int ? ` and charged ${usd0.format(top.int)} interest in the last 90 days` : ""}. Paying the highest-rate balance first saves the most.${charged.length > 1 ? ` Next: ${charged.slice(1, 3).map(x => esc(x.a.name)).join(", ")}.` : ""}`,
       `Make me a payoff plan for our credit cards that charge interest, highest APR first, using what we can afford each month.`, "worth"); }
   if (intTotal >= 25) add(90, "💸", `${usd0.format(intTotal)} in card interest over 90 days`, `That's about ${usd0.format(intTotal * 4)} a year. Paying each statement balance in full by its due date stops new interest. Turning on autopay for the full statement balance makes it automatic.`, `Which cards charged us interest lately, and how do we stop it?`, "bills");
+  // 1b. 0% promos that ended, or end within 4 months with the plan falling short
+  { const dp = debtPlan(), gone = dp.rows.filter(r => r.ended && r.bal > 0), soon = dp.rows.filter(r => r.live && r.days <= 120 && r.short >= 1);
+    if (gone.length) add(130, "⏰", `${gone.map(r => esc(r.a.name)).join(" and ")}: 0% promo ended`, `The promo end date${gone.length > 1 ? "s" : ""} entered on Debt Plan ${gone.length > 1 ? "have" : "has"} passed, so ${gone.length > 1 ? "those balances" : "that balance"} may be charging interest now. Check the card's app and update the rate.`, null, "plan");
+    if (soon.length) add(110, "⏳", `0% ends soon on ${soon.map(r => esc(r.a.name)).join(" and ")}`, soon.map(r => `${usd0.format(r.promoBal)} ends ${fmtDay(r.a.promoEnd)} and needs ${usd0.format(r.need)}/month to clear in time; the plan pays ${usd0.format(r.promoPaid)}`).join(". ") + ". A new 0% balance transfer or a bigger payment now can keep it from charging interest.", `Our 0% promo on ${soon[0].a.name} ends ${fmtDay(soon[0].a.promoEnd)} and we can't clear it in time. What are our options?`, "plan"); }
   // 2. emergency cushion
   if (months != null && spend > 0) {
     if (months < 3) add(85, "🛟", "Build an emergency cushion", `Your cash covers about ${months.toFixed(1)} months of spending (${usd0.format(spend)} a month on average). A common target is 3–6 months, about ${usd0.format(spend * 3)}–${usd0.format(spend * 6)}, kept in savings.`, `How fast could we build a 3-month emergency fund, and which spending should we trim to get there?`, "worth");
@@ -1700,6 +1840,7 @@ function financeSnapshot() {
   const nw = homeAccts().reduce((s, a) => s + (+a.balance || 0), 0);
   const series = netWorthSeries(), past = d => series.filter(p => p.d <= d).pop();
   lines.push(`Household net worth (business accounts excluded) now ${usd0.format(nw)}` + [90, 180].map(n => { const p = past(new Date(today - n * 864e5).toISOString().slice(0, 10)); return p ? `; ${n} days ago ${usd0.format(p.v)}` : ""; }).join(""));
+  const dp = planSnapshot(); if (dp.length) lines.push("", "DEBT PLAN (all cards and loans incl. business; minimums, 0% promo deadlines and the monthly plan typed in by the household):", ...dp);
   const rw = rewardsSnapshot(); if (rw.length) lines.push("", "CARD REWARDS (points balances typed in by the household; perks with credit left):", ...rw);
   lines.push("", `HOUSEHOLD SPENDING BY CATEGORY PER MONTH (business accounts, transfers and income excluded; ${monthName(thisMonth)} is partial):`);
   const byMonth = Object.fromEntries(months.map(m => [m, spendByCat(m)]));
@@ -2033,7 +2174,7 @@ function render(force) {
   else if (S.accounts.some(a => a.demo)) notice = `<div class="notice">These are <b>example numbers</b> so you can try the layout. Your real accounts replace them after the first bank sync.</div>`;
   if (!S.db && !S.error) { app.innerHTML = notice + `<div class="empty">Sign in to claude.ai to see the household numbers.</div>`; return; }
   if (!S.ready.accounts || !S.ready.txns) { app.innerHTML = `<div class="empty">Loading your household numbers…</div>`; return; }
-  const v = { month: viewMonth, where: viewWhere, worth: viewWorth, bills: viewBills, rewards: viewRewards, grow: viewGrow, fun: viewFun, biz: viewBiz, ask: viewAsk }[S.tab] || (S.space === "biz" ? viewBiz : viewMonth);
+  const v = { month: viewMonth, where: viewWhere, worth: viewWorth, plan: viewPlan, bills: viewBills, rewards: viewRewards, grow: viewGrow, fun: viewFun, biz: viewBiz, ask: viewAsk }[S.tab] || (S.space === "biz" ? viewBiz : viewMonth);
   app.innerHTML = notice + v() + detailHtml();
 }
 function renderChip() {
@@ -2129,6 +2270,8 @@ app.addEventListener("click", e => {
     else { rm.dataset.confirm = "1"; rm.textContent = "Confirm remove"; rm.style.color = "var(--crit)"; }
     return;
   }
+  const pd = e.target.closest("[data-plan-del]");
+  if (pd) { const [kind, id] = pd.dataset.planDel.split("|"); savePlan(kind, planLines(kind).filter(l => l.id !== id), "Removed"); return; }
   const delA = e.target.closest("[data-del-acct]");
   if (delA) {
     if (delA.dataset.confirm) write(db => db.doc(`accounts/${delA.dataset.delAcct}`).delete(), "Account removed");
@@ -2171,8 +2314,13 @@ app.addEventListener("change", e => {
       if (key.length >= 3 && !NOT_SPENDING.has(cat) && cat !== "Uncategorized") await db.doc(`rules/${slug(key)}`).set({ merchant: key, category: cat });
     }, key.length >= 3 && !NOT_SPENDING.has(cat) && cat !== "Uncategorized" ? `Saved. Future “${key}” charges go to ${cat}.` : "Category saved");
   }
+  if (t.dataset.planLine) {
+    const [kind, id, field] = t.dataset.planLine.split("|"), v = field === "amount" ? Math.max(0, parseFloat(t.value) || 0) : t.value.trim();
+    if (field === "name" && !v) return;
+    savePlan(kind, planLines(kind).map(l => l.id === id ? { ...l, [field]: v } : l), "Saved"); return;
+  }
   if (t.dataset.acct) {
-    let v = t.value === "" ? null : parseFloat(t.value);
+    let v = t.type === "checkbox" ? t.checked : t.value === "" ? null : t.type === "date" ? t.value : parseFloat(t.value);
     if (v != null && t.dataset.field === "dueDay") v = Math.min(31, Math.max(1, Math.round(v)));
     write(db => db.doc(`accounts/${t.dataset.acct}`).update({ [t.dataset.field]: v }), "Saved");
   }
@@ -2207,6 +2355,12 @@ function writeBiz(patch, msg) {
 }
 app.addEventListener("submit", e => {
   const f = e.target;
+  if (f.id === "planForm") {
+    e.preventDefault();
+    const kind = f.querySelector("#planKind").value, name = f.querySelector("#planName").value.trim(), amount = parseFloat(f.querySelector("#planAmt").value);
+    if (name && amount >= 0) { savePlan(kind, [...planLines(kind), { id: Math.random().toString(36).slice(2, 9), name, amount }], `${name} added`); f.reset(); }
+    return;
+  }
   if (f.dataset.rwCardform) {
     e.preventDefault();
     const id = f.dataset.rwCardform, a = S.accounts.find(x => x.id === id), nick = f.elements.nick.value.trim();
@@ -2325,6 +2479,7 @@ async function start() {
   db.collection("balances").orderBy("date", "desc").limit(400).onSnapshot(s => { S.balances = docs(s); render(); }, fail);
   db.collection("budgets").onSnapshot(s => { S.budgets = docs(s); render(); }, fail);
   db.collection("bills").onSnapshot(s => { S.bills = docs(s); render(); }, fail);
+  db.doc("meta/plan").onSnapshot(s => { S.plan = s.exists ? s.data() : null; render(); }, () => {});
   db.collection("rewards").onSnapshot(s => { S.rewards = docs(s); render(); }, () => {});
   db.collection("questions").orderBy("askedAt", "desc").limit(60).onSnapshot(s => { S.questions = docs(s); if (S.tab === "ask") render(); }, () => {});
   db.doc("meta/sync").onSnapshot(s => { S.meta = s.exists ? s.data() : null; render(); }, () => {});

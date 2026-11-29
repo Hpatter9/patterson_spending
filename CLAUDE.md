@@ -29,6 +29,7 @@ Household and business budget tracker for the Patterson family. Several Claude s
 - `transactions`, `balances/{date}`, `meta/sync`: written by the sync.
 - `budgets`, `bills`, `rules`: edited on the page. A `rules` doc with `scope: "business"` is a business merchant rule. Picking a business category also moves her other not-yet-picked charges from the same merchant.
 - `invoices`, `mileage`, `taxPayments`, `meta/business`: Business tab.
+- `meta/plan`: Debt Plan's monthly plan, `{ income: [{id, name, amount}], spending: [...] }`, monthly amounts after taxes.
 - `questions`: the Ask answer queue (see `ASK_QUEUE.md`).
 - `rewards`: card perks and points, edited on the Rewards tab.
   - `card_<accountId>`: `product`, `annivMonth`, `used{<perk>_<period>}` (a dollar amount, or a date for every-4-years perks), `perks{<perk>: {amount, off}}`, `custom{<key>: {name, amount, per}}`.
@@ -39,7 +40,7 @@ Household and business budget tracker for the Patterson family. Several Claude s
 **Account names:** `rules.json` → `account_names` overrides the names the bank sends, by dashboard id. Example: Chase sends the Ink cards as "H. PATTERSON". The Chase Ink cards are Hunter's and belong on the personal side, not Get In Tune.
 
 **Two sides, picked from the title dropdown** (`SPACES` in `dashboard/index.html`; the choice is remembered per browser):
-- **Patterson Spending** (personal): This Month, Where It Goes, Net Worth & Debt, Bills, Rewards, Grow, Fun Facts, Ask.
+- **Patterson Spending** (personal): This Month, Where It Goes, Net Worth & Debt, Debt Plan, Bills, Rewards, Grow, Fun Facts, Ask.
 - **Fun Facts** (`viewFun`) is worked out in the browser from synced transactions, so it stores nothing and works on her free account. It has three parts:
   - a fact-of-the-day card with an "Another one" button
   - monthly badges (`funBadges`)
@@ -53,6 +54,11 @@ Household and business budget tracker for the Patterson family. Several Claude s
   - `cardTerms()` estimates them from history: the due day from the day payments usually post, and the APR from the latest interest charge ÷ the average balance in the 31 days of snapshots before it × 365/30.
   - "Fill in estimates" (`cardFills()`) writes only fields that are still empty.
   - Bills shows a Credit cards panel (`cardBillsPanel()`) with each card's next due date and today's balance, and marks it paid when a payment posted in the 4 weeks before.
+- **Debt Plan** (`viewPlan`) is one family plan over every card and loan, household and Get In Tune (business ones carry a pill). Built from Marlys's "income and debt tracker" Google Sheet (Budget and Debt tracker tabs); the numbers were typed into the database, never the repo.
+  - Account fields typed in on the tab: `payment` (minimum), `apr` (rate now), `payInFull` (statement paid off monthly, left out), and for 0% promos `promoEnd` (YYYY-MM-DD), `regApr` (rate after) and `promoAmt` (part on the promo; blank = whole balance).
+  - `debtPlan()`: extra = plan income − plan spending − minimums. Extra goes to balances charging interest, highest rate first, then to promos nearest deadline first up to `need` (promo balance ÷ months left), then leftovers.
+  - "0% deadlines" shows what each promo needs per month and how short the plan is. An end date in the past shows a red notice, and Grow ranks ended or soon-ending (≤120 days, short) promos near the top.
+  - "Left over last month" is household income − spending from the sync, as a check on the plan. Ask gets it all through `planSnapshot()`.
 - **Rewards** (`viewRewards`) covers every credit card.
   - `REWARD_CARDS` is the catalog of card products: program, earn rates and perks. A perk has an amount and resets monthly, every 6 months, each calendar year, each card year or every 4 years. Amounts are as of October 2026, so update the catalog when issuers change them.
   - `CARD_GUESS` picks each card's product from its name. Cards the bank sends only as a cardholder name ("M. WOODS") get picked on the page. Chase business cards, including the Sapphire Reserve for Business (`csrb`), arrive this way.
