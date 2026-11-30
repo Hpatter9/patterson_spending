@@ -2029,7 +2029,7 @@ How to answer:
 - Lead with the direct answer in one or two sentences, then the supporting numbers.
 - For a planned purchase: give 2-3 concrete ways to fit it in, using their real figures. For example: pay from savings and what that leaves; set aside a monthly amount for N months, naming which categories to trim and by how much, based on where they usually spend under or over budget; or split it. Then recommend one, with a target date. Flag high-APR card debt if paying that down first would be wiser. Don't suggest financing at a rate higher than their savings earn unless there's no other way.
 - Keep it short: under about 180 words unless they ask for detail. Use short bullet lists and **bold** for key numbers. No tables, no headings.
-- You can propose changes with the propose_* tools (budgets, bills, paid status, categories, account APR/limit/payment, balances of hand-added accounts) when the person asks for a change or clearly agrees to one. Nothing is saved until they tap Apply under your answer, so say plainly what you proposed and that they need to tap Apply. Never claim a change is already made. If a tool reports a problem, explain it.
+- You can propose changes with the propose_* tools (budgets, bills, paid status, categories, account APR/limit/minimum payment, 0% promo dates and rates, paid-in-full cards, the Debt Plan's monthly income and spending lines, balances of hand-added accounts) when the person asks for a change or clearly agrees to one. Nothing is saved until they tap Apply under your answer, so say plainly what you proposed and that they need to tap Apply. Never claim a change is already made. If a tool reports a problem, explain it.
 - Be practical and kind, not preachy. Mention you're not a licensed financial advisor only when the question is about investing, taxes or legal matters.
 
 - Business questions use the BUSINESS section. Money for a business purchase should come from business cash and profit after the tax set-aside, not household savings, unless they ask.
@@ -2116,13 +2116,22 @@ function proposeTools(reply) {
           if (remember) await db.doc(`rules/${slug(q)}`).set({ merchant: q, category });
         });
       } },
-    { name: "propose_update_account", description: "Propose updating an account's APR, credit limit or monthly payment. A balance can only be set on accounts added by hand (the bank sync owns the rest); for debts give the amount owed as a positive number.",
-      inputSchema: { type: "object", properties: { account_name: { type: "string", description: "Name, optionally with last 4 digits" }, apr: { type: "number" }, credit_limit: { type: "number" }, monthly_payment: { type: "number" }, balance: { type: "number" } }, required: ["account_name"] },
-      execute({ account_name, apr, credit_limit, monthly_payment, balance }) {
+    { name: "propose_update_account", description: "Propose updating an account's APR, credit limit, minimum monthly payment, 0% promo (end date, rate after, amount on the promo) or paid-in-full status, as used by the Debt Plan. A balance can only be set on accounts added by hand (the bank sync owns the rest); for debts give the amount owed as a positive number. One call per account; to change several accounts, call it once for each.",
+      inputSchema: { type: "object", properties: { account_name: { type: "string", description: "Name, optionally with last 4 digits" }, apr: { type: "number", description: "Rate now, % (0 during a 0% promo)" }, credit_limit: { type: "number" }, monthly_payment: { type: "number", description: "Minimum monthly payment" }, balance: { type: "number" },
+        promo_end: { type: "string", description: "Date the 0% promo ends, YYYY-MM-DD, or \"none\" to clear it" }, rate_after: { type: "number", description: "APR % once the promo ends" }, promo_amount: { type: "number", description: "Part of the balance on the 0% promo, when only part is; 0 means the whole balance" },
+        pay_in_full: { type: "boolean", description: "True if the statement is paid in full every month (left out of the Debt Plan)" } }, required: ["account_name"] },
+      execute({ account_name, apr, credit_limit, monthly_payment, balance, promo_end, rate_after, promo_amount, pay_in_full }) {
         const a = findByName(S.accounts, account_name, "accounts"), patch = {}, parts = [];
         if (apr != null) { patch.apr = money(apr); parts.push(`APR ${patch.apr}%`); }
         if (credit_limit != null) { patch.limit = money(credit_limit); parts.push(`limit ${usd0.format(patch.limit)}`); }
-        if (monthly_payment != null) { patch.payment = money(monthly_payment); parts.push(`payment ${usd0.format(patch.payment)}/mo`); }
+        if (monthly_payment != null) { patch.payment = money(monthly_payment); parts.push(`minimum ${usd.format(patch.payment)}/mo`); }
+        if (promo_end != null && promo_end !== "") {
+          if (/^none$/i.test(String(promo_end).trim())) { patch.promoEnd = null; parts.push("no 0% promo"); }
+          else { const d = String(promo_end).trim(); if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || isNaN(new Date(d + "T12:00"))) throw new Error("promo_end must be a date like 2027-02-16."); patch.promoEnd = d; parts.push(`0% until ${fmtDay(d)}, ${d.slice(0, 4)}`); }
+        }
+        if (rate_after != null) { patch.regApr = money(rate_after); parts.push(`${patch.regApr}% after`); }
+        if (promo_amount != null) { const v = money(promo_amount); patch.promoAmt = v || null; parts.push(v ? `${usd0.format(v)} on the 0%` : "whole balance on the 0%"); }
+        if (pay_in_full != null) { patch.payInFull = !!pay_in_full; parts.push(pay_in_full ? "paid in full monthly" : "carries a balance"); }
         if (balance != null) {
           if (!a.manual) throw new Error(`${a.name} comes from the bank sync, so its balance can't be edited. Only accounts added by hand can be.`);
           const v = money(balance); patch.balance = LIAB_TYPES.has(a.type) ? -v : v; patch.updatedAt = new Date().toISOString(); patch.balanceDate = patch.updatedAt.slice(0, 10);
@@ -2130,6 +2139,21 @@ function proposeTools(reply) {
         }
         if (!parts.length) throw new Error("Nothing to change.");
         return propose(`Update ${a.name}${a.last4 ? ` (${a.last4})` : ""}: ${parts.join(", ")}`, db => db.doc(`accounts/${a.id}`).update(patch));
+      } },
+    { name: "propose_set_plan_lines", description: "Propose adding or changing lines in the Debt Plan's monthly plan: money coming in each month (after taxes) and planned monthly spending. Card payments are never spending lines; minimums come from the accounts. A line with the same name is replaced; an amount of 0 removes it. Put all the lines in one call.",
+      inputSchema: { type: "object", properties: { lines: { type: "array", items: { type: "object", properties: { kind: { type: "string", enum: ["income", "spending"] }, name: { type: "string" }, monthly_amount: { type: "number" } }, required: ["kind", "name", "monthly_amount"] } } }, required: ["lines"] },
+      execute({ lines }) {
+        const ls = (Array.isArray(lines) ? lines : []).slice(0, 40).map(l => ({ kind: l?.kind === "income" ? "income" : l?.kind === "spending" ? "spending" : null, name: String(l?.name || "").trim().slice(0, 60), amount: money(l?.monthly_amount) }));
+        if (!ls.length || ls.some(l => !l.kind || !l.name)) throw new Error("Each line needs kind (income or spending), name and monthly_amount.");
+        const label = ls.map(l => l.amount ? `${l.kind === "income" ? "in" : "out"}: ${l.name} ${usd.format(l.amount)}` : `remove ${l.name}`).join("; ");
+        return propose(`Monthly plan · ${label}`, async db => {
+          const ref = db.doc("meta/plan"), cur = await ref.get(), doc = cur.exists ? cur.data() : null, next = { income: [...(doc?.income || [])], spending: [...(doc?.spending || [])] };
+          for (const l of ls) { const list = next[l.kind], i = list.findIndex(x => x?.name?.toLowerCase() === l.name.toLowerCase());
+            if (!l.amount) { if (i >= 0) list.splice(i, 1); }
+            else if (i >= 0) list[i] = { ...list[i], name: l.name, amount: l.amount };
+            else list.push({ id: Math.random().toString(36).slice(2, 9), name: l.name, amount: l.amount }); }
+          await (doc ? ref.update(next) : ref.set(next));
+        });
       } },
   ];
 }
@@ -2150,7 +2174,7 @@ function askUnavailable() {
 const QUEUE_ACTIONS_HELP = `
 You cannot call tools in this mode. If the person asks for a change (or clearly agrees to one), propose it by ending your reply with a fenced block that starts with \`\`\`actions and contains a JSON array like:
 [{"tool": "propose_set_budget", "input": {"category": "Dining", "monthly_limit": 400}}]
-Available tools and inputs: propose_set_budget {category, monthly_limit}; propose_add_bill {name, due_day, amount, autopay}; propose_mark_bill_paid {bill_name, paid}; propose_recategorize {merchant_text, category, month?}; propose_update_account {account_name, apr?, credit_limit?, monthly_payment?, balance?}. Each one appears with an Apply button; nothing is saved until they tap it. Say so in your reply.`;
+Available tools and inputs: propose_set_budget {category, monthly_limit}; propose_add_bill {name, due_day, amount, autopay}; propose_mark_bill_paid {bill_name, paid}; propose_recategorize {merchant_text, category, month?}; propose_update_account {account_name, apr?, credit_limit?, monthly_payment?, balance?, promo_end?, rate_after?, promo_amount?, pay_in_full?} (one entry per account); propose_set_plan_lines {lines: [{kind: "income"|"spending", name, monthly_amount}]}. Each one appears with an Apply button; nothing is saved until they tap it. Say so in your reply.`;
 function queuePrompt(text) {
   const mine = S.questions.filter(q => q.askedBy === S.me && q.space === S.space && q.status === "answered").slice(0, 4).reverse();
   const history = mine.map(q => `EARLIER QUESTION: ${q.text}\nYOUR EARLIER ANSWER: ${q.answer}`).join("\n\n");
@@ -2169,7 +2193,7 @@ function actionsFor(q) {
   const key = q.id + (q.answeredAt || "");
   if (!queuedActions.has(key)) {
     const holder = { actions: [] }, tools = proposeTools(holder);
-    for (const a of Array.isArray(q.actions) ? q.actions.slice(0, 10) : []) {
+    for (const a of Array.isArray(q.actions) ? q.actions.slice(0, 20) : []) {
       const t = tools.find(x => x.name === a?.tool);
       try { if (t) t.execute(a.input || {}); } catch (err) { holder.actions.push({ label: `Couldn't prepare a suggested change: ${err.message}`, state: "failed" }); }
     }
