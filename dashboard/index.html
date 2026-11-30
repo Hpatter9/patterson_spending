@@ -339,7 +339,7 @@ const NOT_SPENDING = new Set(["Income","Transfer"]);
 // txns = household only; allTxns = every account (last 7 months); bizTxns = business accounts since January 1.
 const SPACES = {
   home: { title: "Patterson Spending", tabs: [["month", "This Month"], ["where", "Where It Goes"], ["worth", "Net Worth & Debt"], ["plan", "Debt Plan"], ["bills", "Bills"], ["rewards", "Rewards"], ["grow", "Grow"], ["fun", "Fun Facts"], ["ask", "Ask"]] },
-  biz: { title: "Get In Tune", sub: "Therapy & coaching for life's big changes", tabs: [["biz:overview", "Overview"], ["biz:statements", "Statements"], ["biz:sites", "Sites & subs"], ["biz:invoices", "Invoices"], ["biz:mileage", "Mileage"], ["biz:taxes", "Taxes"], ["biz:setup", "Setup"], ["biz:fun", "Fun Facts"], ["ask", "Ask"]] },
+  biz: { title: "Get In Tune", sub: "Therapy & coaching for life's big changes", tabs: [["biz:overview", "Overview"], ["biz:statements", "Statements"], ["biz:invoices", "Invoices"], ["biz:mileage", "Mileage"], ["biz:taxes", "Taxes"], ["biz:setup", "Setup"], ["biz:fun", "Fun Facts"], ["ask", "Ask"]] },
 };
 const S = { growView: "suggest", rewards: [], rwEdit: null, rwCardEdit: null, rwView: "credits", rwOpen: new Set(), rwLog: null, space: "home", lastTab: { home: "month", biz: "biz:overview" }, chatBy: { home: [], biz: [] }, tab: "month", questions: [], me: null, accounts: [], txns: [], allTxns: [], bizTxns: [], balances: [], budgets: [], bills: [], plan: null, slots: [], sessions: [], sitesMeta: null, billing: [], meta: null, db: null, canWrite: true,
   invoices: [], mileage: [], taxPayments: [], bizMeta: null, bizSub: "overview", bizSearch: "", bizTodo: false,
@@ -1662,7 +1662,7 @@ function viewBizFun() {
 
 function viewBiz() {
   const note = !bizIds().length && S.bizSub !== "setup" ? `<div class="notice">Mark Get In Tune's bank accounts and cards in <button class="btn link" style="padding:0;color:var(--accent);font-weight:600" data-bizsub="setup">Setup</button> to fill in income and expenses. Invoices and mileage work right away.</div>` : "";
-  const v = { overview: viewBizOverview, statements: viewStatements, sites: viewSites, invoices: viewInvoices, mileage: viewMileage, taxes: viewTaxes, setup: viewBizSetup, fun: viewBizFun }[S.bizSub] || viewBizOverview;
+  const v = { overview: viewBizOverview, statements: viewStatements, sites: SITES_TAB ? viewSites : viewBizOverview, invoices: viewInvoices, mileage: viewMileage, taxes: viewTaxes, setup: viewBizSetup, fun: viewBizFun }[S.bizSub] || viewBizOverview;
   return note + v();
 }
 
@@ -1855,6 +1855,9 @@ function viewTaxes() {
 // slots/{id}: one weekly session { site, who, day (0=Sun), hours, rate (billed $/hr), subRate ($/hr paid to the sub; 0 = she runs it), note, active }.
 // sessions/{date}_{slotId}: { slot, date, held: true } for each session that happened (unticked = no doc).
 // meta/sites: { from, to } the billing period. billing/{from}_{site slug}: { site, invoiceId, amount, hours }; billing/{from}_sub_{who slug}: { who, paid }.
+// Hidden (Dec 2026): her VA keeps the GIT Schedule sheet, and a helper in her Get In Tune Hub app checks sub invoices
+// and drafts Wave invoices. Set to true and add ["biz:sites", "Sites & subs"] back to SPACES.biz.tabs to bring it back.
+const SITES_TAB = false;
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const WEEKS_PER_MONTH = 4.33;
 const sitePeriod = () => { const m = S.sitesMeta || {};
@@ -2147,7 +2150,7 @@ function financeSnapshot() {
   const nw = homeAccts().reduce((s, a) => s + (+a.balance || 0), 0);
   const series = netWorthSeries(), past = d => series.filter(p => p.d <= d).pop();
   lines.push(`Household net worth (business accounts excluded) now ${usd0.format(nw)}` + [90, 180].map(n => { const p = past(new Date(today - n * 864e5).toISOString().slice(0, 10)); return p ? `; ${n} days ago ${usd0.format(p.v)}` : ""; }).join(""));
-  const ss = sitesSnapshot(); if (ss.length) lines.push("", "GET IN TUNE SITES & SUBS (weekly sessions, the current billing period, invoices to send and sub pay):", ...ss);
+  const ss = SITES_TAB ? sitesSnapshot() : []; if (ss.length) lines.push("", "GET IN TUNE SITES & SUBS (weekly sessions, the current billing period, invoices to send and sub pay):", ...ss);
   const dp = planSnapshot(); if (dp.length) lines.push("", "DEBT PLAN (all cards and loans incl. business; minimums, 0% promo deadlines and the monthly plan typed in by the household):", ...dp);
   const rw = rewardsSnapshot(); if (rw.length) lines.push("", "CARD REWARDS (points balances typed in by the household; perks with credit left):", ...rw);
   lines.push("", `HOUSEHOLD SPENDING BY CATEGORY PER MONTH (business accounts, transfers and income excluded; ${monthName(thisMonth)} is partial):`);
@@ -2193,7 +2196,7 @@ How to answer:
 - Lead with the direct answer in one or two sentences, then the supporting numbers.
 - For a planned purchase: give 2-3 concrete ways to fit it in, using their real figures. For example: pay from savings and what that leaves; set aside a monthly amount for N months, naming which categories to trim and by how much, based on where they usually spend under or over budget; or split it. Then recommend one, with a target date. Flag high-APR card debt if paying that down first would be wiser. Don't suggest financing at a rate higher than their savings earn unless there's no other way.
 - Keep it short: under about 180 words unless they ask for detail. Use short bullet lists and **bold** for key numbers. No tables, no headings.
-- You can propose changes with the propose_* tools (budgets, bills, paid status, categories, account APR/limit/minimum payment, 0% promo dates and rates, paid-in-full cards, the Debt Plan's monthly income and spending lines, Get In Tune's weekly sessions on Sites & subs, balances of hand-added accounts) when the person asks for a change or clearly agrees to one. Nothing is saved until they tap Apply under your answer, so say plainly what you proposed and that they need to tap Apply. Never claim a change is already made. If a tool reports a problem, explain it.
+- You can propose changes with the propose_* tools (budgets, bills, paid status, categories, account APR/limit/minimum payment, 0% promo dates and rates, paid-in-full cards, the Debt Plan's monthly income and spending lines, balances of hand-added accounts) when the person asks for a change or clearly agrees to one. Nothing is saved until they tap Apply under your answer, so say plainly what you proposed and that they need to tap Apply. Never claim a change is already made. If a tool reports a problem, explain it.
 - Be practical and kind, not preachy. Mention you're not a licensed financial advisor only when the question is about investing, taxes or legal matters.
 
 - Business questions use the BUSINESS section. Money for a business purchase should come from business cash and profit after the tax set-aside, not household savings, unless they ask.
@@ -2304,7 +2307,7 @@ function proposeTools(reply) {
         if (!parts.length) throw new Error("Nothing to change.");
         return propose(`Update ${a.name}${a.last4 ? ` (${a.last4})` : ""}: ${parts.join(", ")}`, db => db.doc(`accounts/${a.id}`).update(patch));
       } },
-    { name: "propose_set_weekly_sessions", description: "Propose adding or changing Get In Tune's weekly sessions on the Sites & subs page: each is one recurring weekly session at a site (a facility name, or an individual client's initials or code, never a full name), the day, who runs it, hours per week, the rate billed per hour, and the sub's pay per hour (0 when Marlys runs it). A session with the same site and day is replaced; hours 0 removes it. Put them all in one call.",
+    ...(!SITES_TAB ? [] : [{ name: "propose_set_weekly_sessions", description: "Propose adding or changing Get In Tune's weekly sessions on the Sites & subs page: each is one recurring weekly session at a site (a facility name, or an individual client's initials or code, never a full name), the day, who runs it, hours per week, the rate billed per hour, and the sub's pay per hour (0 when Marlys runs it). A session with the same site and day is replaced; hours 0 removes it. Put them all in one call.",
       inputSchema: { type: "object", properties: { sessions: { type: "array", items: { type: "object", properties: { site: { type: "string" }, day: { type: "string", enum: DAYS }, who: { type: "string" }, hours: { type: "number" }, billed_rate: { type: "number" }, sub_rate: { type: "number" }, note: { type: "string" } }, required: ["site", "day", "hours"] } } }, required: ["sessions"] },
       execute({ sessions }) {
         const list = (Array.isArray(sessions) ? sessions : []).slice(0, 40).map(x => ({ site: String(x?.site || "").trim().slice(0, 40), day: DAYS.findIndex(d => d.toLowerCase() === String(x?.day || "").trim().toLowerCase()),
@@ -2318,7 +2321,7 @@ function proposeTools(reply) {
             else if (cur) await db.doc(`slots/${cur.id}`).update(patch);
             else await db.collection("slots").add({ who: "", rate: 0, subRate: 0, note: "", ...patch, active: true }); }
         });
-      } },
+      } }]),
     { name: "propose_set_plan_lines", description: "Propose adding or changing lines in the Debt Plan's monthly plan: money coming in each month (after taxes) and planned monthly spending. Card payments are never spending lines; minimums come from the accounts. A line with the same name is replaced; an amount of 0 removes it. Put all the lines in one call.",
       inputSchema: { type: "object", properties: { lines: { type: "array", items: { type: "object", properties: { kind: { type: "string", enum: ["income", "spending"] }, name: { type: "string" }, monthly_amount: { type: "number" }, categories: { type: "array", items: { type: "string", enum: SPEND_CATS }, description: "Spending lines only: the bank categories this line covers, so the plan can show what's really spent. [] means none (paid by transfer, like rent). Leave out to keep the current matching." } }, required: ["kind", "name", "monthly_amount"] } } }, required: ["lines"] },
       execute({ lines }) {
@@ -2353,7 +2356,7 @@ function askUnavailable() {
 const QUEUE_ACTIONS_HELP = `
 You cannot call tools in this mode. If the person asks for a change (or clearly agrees to one), propose it by ending your reply with a fenced block that starts with \`\`\`actions and contains a JSON array like:
 [{"tool": "propose_set_budget", "input": {"category": "Dining", "monthly_limit": 400}}]
-Available tools and inputs: propose_set_budget {category, monthly_limit}; propose_add_bill {name, due_day, amount, autopay}; propose_mark_bill_paid {bill_name, paid}; propose_recategorize {merchant_text, category, month?}; propose_update_account {account_name, apr?, credit_limit?, monthly_payment?, balance?, promo_end?, rate_after?, promo_amount?, pay_in_full?} (one entry per account); propose_set_plan_lines {lines: [{kind: "income"|"spending", name, monthly_amount, categories?}]}; propose_set_weekly_sessions {sessions: [{site, day, who?, hours, billed_rate?, sub_rate?, note?}]}. Each one appears with an Apply button; nothing is saved until they tap it. Say so in your reply.`;
+Available tools and inputs: propose_set_budget {category, monthly_limit}; propose_add_bill {name, due_day, amount, autopay}; propose_mark_bill_paid {bill_name, paid}; propose_recategorize {merchant_text, category, month?}; propose_update_account {account_name, apr?, credit_limit?, monthly_payment?, balance?, promo_end?, rate_after?, promo_amount?, pay_in_full?} (one entry per account); propose_set_plan_lines {lines: [{kind: "income"|"spending", name, monthly_amount, categories?}]}. Each one appears with an Apply button; nothing is saved until they tap it. Say so in your reply.`;
 function queuePrompt(text) {
   const mine = S.questions.filter(q => q.askedBy === S.me && q.space === S.space && q.status === "answered").slice(0, 4).reverse();
   const history = mine.map(q => `EARLIER QUESTION: ${q.text}\nYOUR EARLIER ANSWER: ${q.answer}`).join("\n\n");
