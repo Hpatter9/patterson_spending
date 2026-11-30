@@ -60,7 +60,9 @@
     "INTEREST CHG": "Interest Expense",
     "FINANCE CHARGE": "Interest Expense",
     "HUNTINGTON": "Vehicle Expenses",
-    "HYUNDAI": "Vehicle Expenses"
+    "HYUNDAI": "Vehicle Expenses",
+    "BILT": "Rent & Space",
+    "DRYDEN": "Rent & Space"
   },
   "owner_keywords": [
     "ONLINE TRANSFER",
