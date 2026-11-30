@@ -1,4 +1,8 @@
 {
+  "priority_merchants": {
+    "BILT": "Rent",
+    "DRYDEN": "Rent"
+  },
   "merchants": {
     "KROGER": "Groceries",
     "PUBLIX": "Groceries",
@@ -75,7 +79,7 @@
     "HAND & STONE": "Health",
     "CLASSPASS": "Health",
     "CIGNA": "Insurance",
-    "NORTHWESTERN MUTUAL": "Insurance",
+    "NORTHWESTERN MUTUAL": "Life Insurance",
     "REI ": "Shopping",
     "VEO ": "Transportation",
     "DENVER PAY BY": "Transportation",
@@ -103,7 +107,6 @@
     "SINCLAIR": "Gas",
     "7-ELEVEN": "Gas",
     "MINT MOBILE": "Utilities",
-    "BILT RENT": "Home",
     "HOME DEPOT": "Home",
     "LOWE'S": "Home",
     "REGAL": "Entertainment",
@@ -146,7 +149,11 @@
     "UPS": "Shopping",
     "TRAVEL CREDIT": "Travel",
     "CUSCO": "Travel",
-    "FLEX FOR BUSINESS INTEREST": "Fees"
+    "FLEX FOR BUSINESS INTEREST": "Fees",
+    "HYUNDAI": "Car Payment",
+    "VOLKSWAGEN": "Car Payment",
+    "VW CREDIT": "Car Payment",
+    "NW MUTUAL": "Life Insurance"
   },
   "transfer_keywords": [
     "PAYMENT THANK YOU",

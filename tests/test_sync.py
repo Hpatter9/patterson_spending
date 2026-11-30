@@ -158,6 +158,26 @@ class DashboardCategoriesTest(unittest.TestCase):
             self.assertIn(cat, BUSINESS_CATEGORIES, merchant)
         self.assertIn(rules["income_category"], BUSINESS_CATEGORIES)
 
+    def test_household_rules_use_dashboard_categories(self):
+        import re
+        html = (Path(__file__).parent.parent / "dashboard" / "index.html").read_text()
+        cats = set(re.findall(r'"([^"]+)"', re.search(r"const CATEGORIES = \[(.*?)\];", html).group(1)))
+        rules = json.loads((Path(__file__).parent.parent / "sync" / "rules.json").read_text())
+        for merchant, cat in {**rules["merchants"], **rules.get("priority_merchants", {})}.items():
+            self.assertIn(cat, cats, merchant)
+
+
+class PriorityMerchantTest(unittest.TestCase):
+    def test_priority_rules_beat_longer_general_ones(self):
+        from sync.categorize import categorize, load_rules
+        rules = load_rules()
+        self.assertEqual(categorize("DRYDEN PARKING 1234", -150, rules), "Rent")
+        self.assertEqual(categorize("BILT PAYMENT", -4000, rules), "Rent")
+        self.assertEqual(categorize("CITY PARKING GARAGE", -12, rules), "Transportation")
+        self.assertEqual(categorize("HYUNDAI MOTOR FIN", -450, rules), "Car Payment")
+        self.assertEqual(categorize("NORTHWESTERN MUTUAL ISP", -200, rules), "Life Insurance")
+        self.assertEqual(categorize("PERSHING BROKERAGE", -100, rules), "Transfer")
+
 
 class ClientTest(unittest.TestCase):
     def test_credentials_split_from_url(self):

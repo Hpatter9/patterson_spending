@@ -27,6 +27,8 @@ def load_rules(path=DEFAULT_RULES, overrides=None):
     merchants = {k.upper(): v for k, v in rules.get("merchants", {}).items()}
     merchants.update({k.upper(): v for k, v in (overrides or {}).items()})
     rules["merchants"] = merchants
+    # Checked before every other merchant rule, so "DRYDEN PARKING" is rent, not the general "PARKING".
+    rules["priority_merchants"] = {k.upper(): v for k, v in rules.get("priority_merchants", {}).items()}
     rules["transfer_keywords"] = [k.upper() for k in rules.get("transfer_keywords", [])]
     rules["income_keywords"] = [k.upper() for k in rules.get("income_keywords", [])]
     rules["owner_keywords"] = [k.upper() for k in rules.get("owner_keywords", [])]
@@ -35,6 +37,9 @@ def load_rules(path=DEFAULT_RULES, overrides=None):
 
 def categorize(payee, amount, rules):
     text = (payee or "").upper()
+    for keyword in sorted(rules.get("priority_merchants", {}), key=len, reverse=True):
+        if keyword in text:
+            return rules["priority_merchants"][keyword]
     # Longest keyword wins, so "AMAZON PRIME" beats "AMAZON".
     for keyword in sorted(rules["merchants"], key=len, reverse=True):
         if keyword in text:
