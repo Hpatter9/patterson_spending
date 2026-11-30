@@ -303,12 +303,17 @@ small.pct { color: var(--muted); }
 .sg-body p { margin: 0; color: var(--ink-2); font-size: .92rem; }
 .sg-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .pill.sg-hi { background: color-mix(in srgb, var(--warn-fill) 22%, var(--surface)); color: var(--warn); }
+.sess-row { gap: 6px 8px; }
+.sess { display: inline-flex; gap: 5px; align-items: center; padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; font-size: .82rem; }
+.sess.on { background: var(--accent-soft); border-color: transparent; color: var(--ink); }
 .plan-cats summary { cursor: pointer; font-size: .82rem; color: var(--accent); font-weight: 600; }
 .plan-cat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px 12px; padding: 8px 0 2px; font-size: .85rem; }
 .plan-cat-grid label { display: flex; gap: 6px; align-items: center; }
 .stmt-bar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: end; justify-content: space-between; }
 .stmt-bar label { display: grid; gap: 4px; font-size: .85rem; color: var(--ink-2); }
 .stmt-dl { display: flex; flex-wrap: wrap; gap: 8px; }
+.stmt-bar input[type=date] { min-width: 150px; }
+.period-dates { display: flex; flex-wrap: wrap; gap: 10px; }
 table.stmt tr.stmt-cat th { background: color-mix(in srgb, var(--accent-soft) 60%, var(--surface)); text-transform: none; letter-spacing: 0; font-size: .88rem; color: var(--ink); padding-top: 8px; padding-bottom: 8px; }
 .toast { position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 8px 14px; border-radius: 8px; font-size: .85rem; z-index: 30; }
 @media (prefers-reduced-motion: no-preference) { .track b, .hbar .bar, .util b { transition: width .3s ease; } }
@@ -334,9 +339,9 @@ const NOT_SPENDING = new Set(["Income","Transfer"]);
 // txns = household only; allTxns = every account (last 7 months); bizTxns = business accounts since January 1.
 const SPACES = {
   home: { title: "Patterson Spending", tabs: [["month", "This Month"], ["where", "Where It Goes"], ["worth", "Net Worth & Debt"], ["plan", "Debt Plan"], ["bills", "Bills"], ["rewards", "Rewards"], ["grow", "Grow"], ["fun", "Fun Facts"], ["ask", "Ask"]] },
-  biz: { title: "Get In Tune", sub: "Therapy & coaching for life's big changes", tabs: [["biz:overview", "Overview"], ["biz:statements", "Statements"], ["biz:invoices", "Invoices"], ["biz:mileage", "Mileage"], ["biz:taxes", "Taxes"], ["biz:setup", "Setup"], ["biz:fun", "Fun Facts"], ["ask", "Ask"]] },
+  biz: { title: "Get In Tune", sub: "Therapy & coaching for life's big changes", tabs: [["biz:overview", "Overview"], ["biz:statements", "Statements"], ["biz:sites", "Sites & subs"], ["biz:invoices", "Invoices"], ["biz:mileage", "Mileage"], ["biz:taxes", "Taxes"], ["biz:setup", "Setup"], ["biz:fun", "Fun Facts"], ["ask", "Ask"]] },
 };
-const S = { growView: "suggest", rewards: [], rwEdit: null, rwCardEdit: null, rwView: "credits", rwOpen: new Set(), rwLog: null, space: "home", lastTab: { home: "month", biz: "biz:overview" }, chatBy: { home: [], biz: [] }, tab: "month", questions: [], me: null, accounts: [], txns: [], allTxns: [], bizTxns: [], balances: [], budgets: [], bills: [], plan: null, meta: null, db: null, canWrite: true,
+const S = { growView: "suggest", rewards: [], rwEdit: null, rwCardEdit: null, rwView: "credits", rwOpen: new Set(), rwLog: null, space: "home", lastTab: { home: "month", biz: "biz:overview" }, chatBy: { home: [], biz: [] }, tab: "month", questions: [], me: null, accounts: [], txns: [], allTxns: [], bizTxns: [], balances: [], budgets: [], bills: [], plan: null, slots: [], sessions: [], sitesMeta: null, billing: [], meta: null, db: null, canWrite: true,
   invoices: [], mileage: [], taxPayments: [], bizMeta: null, bizSub: "overview", bizSearch: "", bizTodo: false,
   ready: { accounts: false, txns: false }, sample: undefined, sampleTools: false, chat: [], draft: "", asking: null, whereMonth: null, search: "", catFilter: "", error: null };
 
@@ -1657,7 +1662,7 @@ function viewBizFun() {
 
 function viewBiz() {
   const note = !bizIds().length && S.bizSub !== "setup" ? `<div class="notice">Mark Get In Tune's bank accounts and cards in <button class="btn link" style="padding:0;color:var(--accent);font-weight:600" data-bizsub="setup">Setup</button> to fill in income and expenses. Invoices and mileage work right away.</div>` : "";
-  const v = { overview: viewBizOverview, statements: viewStatements, invoices: viewInvoices, mileage: viewMileage, taxes: viewTaxes, setup: viewBizSetup, fun: viewBizFun }[S.bizSub] || viewBizOverview;
+  const v = { overview: viewBizOverview, statements: viewStatements, sites: viewSites, invoices: viewInvoices, mileage: viewMileage, taxes: viewTaxes, setup: viewBizSetup, fun: viewBizFun }[S.bizSub] || viewBizOverview;
   return note + v();
 }
 
@@ -1843,6 +1848,113 @@ function viewTaxes() {
     </form>
     ${manual.length ? `<table><tbody>${manual.map(p => `<tr><td>Q${p.quarter}</td><td>${fmtDay(p.date)}</td><td class="num">${usd.format(+p.amount || 0)}</td><td class="num">${removeBtn(`taxPayments/${p.id}`, "payment")}</td></tr>`).join("")}</tbody></table>` : ""}
   </section>` : ""}`;
+}
+
+/* ---------- sites & subs ---------- */
+// Replaces her "income and debt tracker" sheet's site rows, monthly hours and sub recon.
+// slots/{id}: one weekly session { site, who, day (0=Sun), hours, rate (billed $/hr), subRate ($/hr paid to the sub; 0 = she runs it), note, active }.
+// sessions/{date}_{slotId}: { slot, date, held: true } for each session that happened (unticked = no doc).
+// meta/sites: { from, to } the billing period. billing/{from}_{site slug}: { site, invoiceId, amount, hours }; billing/{from}_sub_{who slug}: { who, paid }.
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const WEEKS_PER_MONTH = 4.33;
+const sitePeriod = () => { const m = S.sitesMeta || {};
+  return m.from && m.to ? { from: m.from, to: m.to } : { from: `${thisMonth}-01`, to: `${thisMonth}-${pad(daysInMonth)}` }; };
+const activeSlots = () => S.slots.filter(s => s.active !== false).sort((a, b) => (+a.day - +b.day) || String(a.site).localeCompare(b.site));
+function slotDates(slot, per) {
+  const out = []; for (let d = per.from; d <= per.to; d = addDays(d, 1)) if (new Date(d + "T12:00").getDay() === +slot.day) out.push(d);
+  return out;
+}
+const heldKey = (date, id) => `${date}_${id}`;
+function siteNumbers(per = sitePeriod()) {
+  const held = new Set(S.sessions.filter(x => x.held && x.date >= per.from && x.date <= per.to).map(x => heldKey(x.date, x.slot)));
+  const sites = new Map(), subs = new Map(), slots = activeSlots();
+  let week = { gross: 0, sub: 0 };
+  for (const s of slots) {
+    const hrs = +s.hours || 0, rate = +s.rate || 0, subRate = +s.subRate || 0;
+    week.gross += hrs * rate; week.sub += hrs * subRate;
+    const dates = slotDates(s, per), done = dates.filter(d => held.has(heldKey(d, s.id)));
+    const site = sites.get(s.site) || { site: s.site, hours: 0, amount: 0, sessions: 0, notes: new Set() };
+    site.hours += done.length * hrs; site.amount += done.length * hrs * rate; site.sessions += done.length; if (s.note) site.notes.add(s.note);
+    sites.set(s.site, site);
+    if (subRate > 0 && s.who) { const p = subs.get(s.who) || { who: s.who, hours: 0, pay: 0, sessions: 0 };
+      p.hours += done.length * hrs; p.pay += done.length * hrs * subRate; p.sessions += done.length; subs.set(s.who, p); }
+  }
+  const sum = (m, f) => [...m.values()].reduce((t, x) => t + x[f], 0);
+  return { per, held, slots, sites: [...sites.values()], subs: [...subs.values()], week,
+    month: { gross: week.gross * WEEKS_PER_MONTH, sub: week.sub * WEEKS_PER_MONTH, net: (week.gross - week.sub) * WEEKS_PER_MONTH },
+    toInvoice: sum(sites, "amount"), subOwed: sum(subs, "pay"), hours: sum(sites, "hours") };
+}
+const billDoc = id => S.billing.find(b => b.id === id);
+function slotEditRow(s) {
+  const f = (field, label, type = "number", extra = "") => `<label>${label} <input ${type === "number" ? `type="number" step="any" min="0" inputmode="decimal"` : `maxlength="40"`} id="sl-${field}-${esc(s.id)}" data-slot="${esc(s.id)}|${field}" value="${esc(s[field] ?? "")}" ${extra}></label>`;
+  return `<div class="acct"><div class="edit">
+      ${f("site", "Site or client code", "text")}${f("who", "Who runs it", "text")}
+      <label>Day <select id="sl-day-${esc(s.id)}" data-slot="${esc(s.id)}|day">${DAYS.map((d, i) => `<option value="${i}" ${+s.day === i ? "selected" : ""}>${d}</option>`).join("")}</select></label>
+      ${f("hours", "Hours / week")}${f("rate", "Billed $/hr")}${f("subRate", "Sub $/hr")}${f("note", "Note", "text")}
+      ${removeBtn(`slots/${s.id}`, `${s.site} on ${DAYS[+s.day] || ""}`)}</div>
+      <div class="row-note">${usd0.format((+s.hours || 0) * (+s.rate || 0))}/week billed${+s.subRate ? ` − ${usd0.format((+s.hours || 0) * (+s.subRate || 0))} to ${esc(s.who || "the sub")}` : ""} = <b>${usd0.format((+s.hours || 0) * ((+s.rate || 0) - (+s.subRate || 0)))}/week</b> for Get In Tune</div></div>`;
+}
+function viewSites() {
+  const n = siteNumbers(), per = n.per, ro = !S.canWrite;
+  const byDay = DAYS.map((d, i) => ({ d, slots: n.slots.filter(s => +s.day === i) })).filter(x => x.slots.length);
+  const check = byDay.map(({ d, slots }) => `<h3>${d}s</h3>${slots.map(s => { const dates = slotDates(s, per);
+      return `<div class="acct"><div>${esc(s.site)} <small style="display:inline">· ${esc(s.who || "")} · ${+s.hours || 0} hr${+s.hours === 1 ? "" : "s"}</small></div><div></div>
+        <div class="edit sess-row">${dates.map(dt => { const on = n.held.has(heldKey(dt, s.id));
+          return `<label class="sess ${on ? "on" : ""}"><input type="checkbox" id="ss-${dt}-${esc(s.id)}" data-sess="${dt}|${esc(s.id)}" ${on ? "checked" : ""} ${ro ? "disabled" : ""} style="width:auto"> ${fmtDay(dt)}</label>`; }).join("") || `<span>No ${d} in this period</span>`}</div></div>`; }).join("")}`).join("");
+  const inv = n.sites.length ? `<div class="scroll"><table><thead><tr><th>Site</th><th class="num">Sessions</th><th class="num">Hours</th><th class="num">Amount</th><th></th></tr></thead><tbody>${n.sites.map(x => {
+      const b = billDoc(`${per.from}_${slug(x.site)}`), sent = b && S.invoices.find(i => i.id === b.invoiceId);
+      return `<tr><td class="payee">${esc(x.site)}${x.notes.size ? `<small>${esc([...x.notes].join(" · "))}</small>` : ""}</td><td class="num">${x.sessions}</td><td class="num">${+x.hours.toFixed(2)}</td><td class="num">${usd.format(x.amount)}</td>
+        <td>${b ? `<span class="pill">${sent ? (sent.paidDate ? "Paid" : "Invoiced") : "Invoiced"}</span>` : S.canWrite && x.amount > 0 ? `<button class="btn" data-site-inv="${esc(x.site)}">Create invoice</button>` : ""}</td></tr>`; }).join("")}
+      <tr><td><b>Total</b></td><td></td><td class="num"><b>${+n.hours.toFixed(2)}</b></td><td class="num"><b>${usd.format(n.toInvoice)}</b></td><td></td></tr></tbody></table></div>` : `<p class="empty">Add your weekly sessions below first.</p>`;
+  const subs = n.subs.length ? `<div class="scroll"><table><thead><tr><th>Sub</th><th class="num">Sessions</th><th class="num">Hours</th><th class="num">Pay</th><th></th></tr></thead><tbody>${n.subs.map(x => { const k = `${per.from}_sub_${slug(x.who)}`, paid = billDoc(k)?.paid;
+      return `<tr><td>${esc(x.who)}</td><td class="num">${x.sessions}</td><td class="num">${+x.hours.toFixed(2)}</td><td class="num">${usd.format(x.pay)}</td>
+        <td><label style="display:flex;gap:6px;align-items:center;white-space:nowrap"><input type="checkbox" id="sp-${slug(x.who)}" data-subpaid="${esc(k)}|${esc(x.who)}" ${paid ? "checked" : ""} ${ro ? "disabled" : ""} style="width:auto"> ${paid ? `Paid ${fmtDay(paid)}` : "Paid"}</label></td></tr>`; }).join("")}
+      <tr><td><b>Total</b></td><td></td><td></td><td class="num"><b>${usd.format(n.subOwed)}</b></td><td></td></tr></tbody></table></div>` : `<p class="empty">No sub sessions ticked in this period.</p>`;
+  return `
+  <div class="figures">
+    <div class="fig"><div class="label">To invoice this period</div><div class="value">${usd0.format(n.toInvoice)}</div><div class="sub">${+n.hours.toFixed(2)} hours ticked as held</div></div>
+    <div class="fig"><div class="label">Sub pay this period</div><div class="value">${usd0.format(n.subOwed)}</div><div class="sub">${plural(n.subs.length, "sub")}</div></div>
+    <div class="fig"><div class="label">Expected each month</div><div class="value">${usd0.format(n.month.gross)}</div><div class="sub">${usd0.format(n.month.sub)} to subs · weekly × ${WEEKS_PER_MONTH}</div></div>
+    <div class="fig"><div class="label">Kept each month</div><div class="value">${usd0.format(n.month.net)}</div><div class="sub">Before overhead and taxes</div></div>
+  </div>
+  <section class="panel">
+    <div class="stmt-bar">
+      <span class="period-dates"><label>Billing period from <input type="date" id="siteFrom" value="${per.from}" ${ro ? "disabled" : ""}></label><label>to <input type="date" id="siteTo" value="${per.to}" ${ro ? "disabled" : ""}></label></span>
+      ${S.canWrite ? `<button class="btn" data-next-period>Start next period</button>` : ""}
+    </div>
+    <p class="privacy">“Start next period” begins the day after this one ends and runs 4 weeks. Change either date any time.</p>
+  </section>
+  <section class="panel">
+    <div class="panel-head"><h2>Sessions held</h2><p>Tick each session that happened. Unticked ones aren't billed or paid.</p></div>
+    ${check || `<p class="empty">No weekly sessions yet. Add them under Weekly schedule.</p>`}
+  </section>
+  <div class="cols">
+    <section class="panel"><div class="panel-head"><h2>To invoice</h2><p>Held hours × each site's rate</p></div>${inv}
+      <p class="privacy">“Create invoice” adds it to Invoices, dated today and due in 30 days, where you can mark it paid.</p></section>
+    <section class="panel"><div class="panel-head"><h2>Sub pay</h2><p>Held hours × each sub's rate</p></div>${subs}</section>
+  </div>
+  <section class="panel">
+    <div class="panel-head"><h2>Weekly schedule</h2><p>${usd0.format(n.week.gross)}/week billed · ${usd0.format(n.week.sub)} to subs · ${usd0.format(n.week.gross - n.week.sub)} kept</p></div>
+    ${S.canWrite ? n.slots.map(slotEditRow).join("") : n.slots.map(s => `<div class="acct"><div>${esc(s.site)} · ${DAYS[+s.day]} · ${esc(s.who || "")}</div><div class="num">${+s.hours || 0} hrs × ${usd0.format(+s.rate || 0)}</div></div>`).join("")}
+    ${S.canWrite ? `<form class="add" id="slotForm">
+      <label>Site or client code<input id="slotSite" required maxlength="40" placeholder="Clearview P or N.V."></label>
+      <label>Who runs it<input id="slotWho" maxlength="40" placeholder="Marlys"></label>
+      <label>Day<select id="slotDay">${DAYS.map((d, i) => `<option value="${i}" ${i === 2 ? "selected" : ""}>${d}</option>`).join("")}</select></label>
+      <label>Hours / week<input id="slotHours" type="number" min="0" step="0.25" required placeholder="3"></label>
+      <label>Billed $/hr<input id="slotRate" type="number" min="0" step="0.01" required placeholder="175"></label>
+      <label>Sub $/hr<input id="slotSubRate" type="number" min="0" step="0.01" placeholder="0 if you run it"></label>
+      <label>Note<input id="slotNote" maxlength="60" placeholder="Send as PDF on the 1st"></label>
+      <button class="btn primary" type="submit">Add session</button>
+    </form>` : ""}
+    <p class="privacy">One row per weekly session. A site with sessions on two days gets two rows. For individual clients use initials or a code, never full names or health details.</p>
+  </section>`;
+}
+function sitesSnapshot() { // for Ask
+  const n = siteNumbers(); if (!n.slots.length) return [];
+  return [`Billing period ${n.per.from} to ${n.per.to}: ${usd0.format(n.toInvoice)} to invoice from ${+n.hours.toFixed(2)} held hours; ${usd0.format(n.subOwed)} owed to subs. Expected per month from the weekly schedule: ${usd0.format(n.month.gross)} billed, ${usd0.format(n.month.sub)} to subs, ${usd0.format(n.month.net)} kept.`,
+    ...n.slots.map(s => `- ${s.site}, ${DAYS[+s.day]}, ${s.who || "?"}: ${+s.hours || 0} hrs/week at ${usd0.format(+s.rate || 0)}/hr billed, ${usd0.format(+s.subRate || 0)}/hr to the sub`),
+    ...n.sites.map(x => `- To invoice ${x.site}: ${x.sessions} sessions, ${+x.hours.toFixed(2)} hrs, ${usd.format(x.amount)}${billDoc(`${n.per.from}_${slug(x.site)}`) ? " (invoice created)" : ""}`),
+    ...n.subs.map(x => `- Pay ${x.who}: ${x.sessions} sessions, ${usd.format(x.pay)}${billDoc(`${n.per.from}_sub_${slug(x.who)}`)?.paid ? " (paid)" : ""}`)];
 }
 
 /* ---------- statements ---------- */
@@ -2035,6 +2147,7 @@ function financeSnapshot() {
   const nw = homeAccts().reduce((s, a) => s + (+a.balance || 0), 0);
   const series = netWorthSeries(), past = d => series.filter(p => p.d <= d).pop();
   lines.push(`Household net worth (business accounts excluded) now ${usd0.format(nw)}` + [90, 180].map(n => { const p = past(new Date(today - n * 864e5).toISOString().slice(0, 10)); return p ? `; ${n} days ago ${usd0.format(p.v)}` : ""; }).join(""));
+  const ss = sitesSnapshot(); if (ss.length) lines.push("", "GET IN TUNE SITES & SUBS (weekly sessions, the current billing period, invoices to send and sub pay):", ...ss);
   const dp = planSnapshot(); if (dp.length) lines.push("", "DEBT PLAN (all cards and loans incl. business; minimums, 0% promo deadlines and the monthly plan typed in by the household):", ...dp);
   const rw = rewardsSnapshot(); if (rw.length) lines.push("", "CARD REWARDS (points balances typed in by the household; perks with credit left):", ...rw);
   lines.push("", `HOUSEHOLD SPENDING BY CATEGORY PER MONTH (business accounts, transfers and income excluded; ${monthName(thisMonth)} is partial):`);
@@ -2080,7 +2193,7 @@ How to answer:
 - Lead with the direct answer in one or two sentences, then the supporting numbers.
 - For a planned purchase: give 2-3 concrete ways to fit it in, using their real figures. For example: pay from savings and what that leaves; set aside a monthly amount for N months, naming which categories to trim and by how much, based on where they usually spend under or over budget; or split it. Then recommend one, with a target date. Flag high-APR card debt if paying that down first would be wiser. Don't suggest financing at a rate higher than their savings earn unless there's no other way.
 - Keep it short: under about 180 words unless they ask for detail. Use short bullet lists and **bold** for key numbers. No tables, no headings.
-- You can propose changes with the propose_* tools (budgets, bills, paid status, categories, account APR/limit/minimum payment, 0% promo dates and rates, paid-in-full cards, the Debt Plan's monthly income and spending lines, balances of hand-added accounts) when the person asks for a change or clearly agrees to one. Nothing is saved until they tap Apply under your answer, so say plainly what you proposed and that they need to tap Apply. Never claim a change is already made. If a tool reports a problem, explain it.
+- You can propose changes with the propose_* tools (budgets, bills, paid status, categories, account APR/limit/minimum payment, 0% promo dates and rates, paid-in-full cards, the Debt Plan's monthly income and spending lines, Get In Tune's weekly sessions on Sites & subs, balances of hand-added accounts) when the person asks for a change or clearly agrees to one. Nothing is saved until they tap Apply under your answer, so say plainly what you proposed and that they need to tap Apply. Never claim a change is already made. If a tool reports a problem, explain it.
 - Be practical and kind, not preachy. Mention you're not a licensed financial advisor only when the question is about investing, taxes or legal matters.
 
 - Business questions use the BUSINESS section. Money for a business purchase should come from business cash and profit after the tax set-aside, not household savings, unless they ask.
@@ -2191,6 +2304,21 @@ function proposeTools(reply) {
         if (!parts.length) throw new Error("Nothing to change.");
         return propose(`Update ${a.name}${a.last4 ? ` (${a.last4})` : ""}: ${parts.join(", ")}`, db => db.doc(`accounts/${a.id}`).update(patch));
       } },
+    { name: "propose_set_weekly_sessions", description: "Propose adding or changing Get In Tune's weekly sessions on the Sites & subs page: each is one recurring weekly session at a site (a facility name, or an individual client's initials or code, never a full name), the day, who runs it, hours per week, the rate billed per hour, and the sub's pay per hour (0 when Marlys runs it). A session with the same site and day is replaced; hours 0 removes it. Put them all in one call.",
+      inputSchema: { type: "object", properties: { sessions: { type: "array", items: { type: "object", properties: { site: { type: "string" }, day: { type: "string", enum: DAYS }, who: { type: "string" }, hours: { type: "number" }, billed_rate: { type: "number" }, sub_rate: { type: "number" }, note: { type: "string" } }, required: ["site", "day", "hours"] } } }, required: ["sessions"] },
+      execute({ sessions }) {
+        const list = (Array.isArray(sessions) ? sessions : []).slice(0, 40).map(x => ({ site: String(x?.site || "").trim().slice(0, 40), day: DAYS.findIndex(d => d.toLowerCase() === String(x?.day || "").trim().toLowerCase()),
+          who: x?.who == null ? undefined : String(x.who).trim().slice(0, 40), hours: money(x?.hours ?? 0), rate: x?.billed_rate == null ? undefined : money(x.billed_rate), subRate: x?.sub_rate == null ? undefined : money(x.sub_rate), note: x?.note == null ? undefined : String(x.note).trim().slice(0, 60) }));
+        if (!list.length || list.some(x => !x.site || x.day < 0)) throw new Error("Each session needs a site and a day of the week.");
+        const label = list.map(x => x.hours ? `${x.site} ${DAYS[x.day].slice(0, 3)}${x.who ? ` (${x.who})` : ""} ${x.hours} hr${x.rate != null ? ` × ${usd0.format(x.rate)}` : ""}${x.subRate ? `, sub ${usd0.format(x.subRate)}/hr` : ""}` : `remove ${x.site} ${DAYS[x.day].slice(0, 3)}`).join("; ");
+        return propose(`Weekly sessions · ${label}`, async db => {
+          for (const x of list) { const cur = S.slots.find(s => String(s.site).toLowerCase() === x.site.toLowerCase() && +s.day === x.day);
+            const patch = Object.fromEntries(Object.entries({ site: x.site, day: x.day, who: x.who, hours: x.hours, rate: x.rate, subRate: x.subRate, note: x.note }).filter(([, v]) => v !== undefined));
+            if (!x.hours) { if (cur) await db.doc(`slots/${cur.id}`).delete(); }
+            else if (cur) await db.doc(`slots/${cur.id}`).update(patch);
+            else await db.collection("slots").add({ who: "", rate: 0, subRate: 0, note: "", ...patch, active: true }); }
+        });
+      } },
     { name: "propose_set_plan_lines", description: "Propose adding or changing lines in the Debt Plan's monthly plan: money coming in each month (after taxes) and planned monthly spending. Card payments are never spending lines; minimums come from the accounts. A line with the same name is replaced; an amount of 0 removes it. Put all the lines in one call.",
       inputSchema: { type: "object", properties: { lines: { type: "array", items: { type: "object", properties: { kind: { type: "string", enum: ["income", "spending"] }, name: { type: "string" }, monthly_amount: { type: "number" }, categories: { type: "array", items: { type: "string", enum: SPEND_CATS }, description: "Spending lines only: the bank categories this line covers, so the plan can show what's really spent. [] means none (paid by transfer, like rent). Leave out to keep the current matching." } }, required: ["kind", "name", "monthly_amount"] } } }, required: ["lines"] },
       execute({ lines }) {
@@ -2225,7 +2353,7 @@ function askUnavailable() {
 const QUEUE_ACTIONS_HELP = `
 You cannot call tools in this mode. If the person asks for a change (or clearly agrees to one), propose it by ending your reply with a fenced block that starts with \`\`\`actions and contains a JSON array like:
 [{"tool": "propose_set_budget", "input": {"category": "Dining", "monthly_limit": 400}}]
-Available tools and inputs: propose_set_budget {category, monthly_limit}; propose_add_bill {name, due_day, amount, autopay}; propose_mark_bill_paid {bill_name, paid}; propose_recategorize {merchant_text, category, month?}; propose_update_account {account_name, apr?, credit_limit?, monthly_payment?, balance?, promo_end?, rate_after?, promo_amount?, pay_in_full?} (one entry per account); propose_set_plan_lines {lines: [{kind: "income"|"spending", name, monthly_amount, categories?}]}. Each one appears with an Apply button; nothing is saved until they tap it. Say so in your reply.`;
+Available tools and inputs: propose_set_budget {category, monthly_limit}; propose_add_bill {name, due_day, amount, autopay}; propose_mark_bill_paid {bill_name, paid}; propose_recategorize {merchant_text, category, month?}; propose_update_account {account_name, apr?, credit_limit?, monthly_payment?, balance?, promo_end?, rate_after?, promo_amount?, pay_in_full?} (one entry per account); propose_set_plan_lines {lines: [{kind: "income"|"spending", name, monthly_amount, categories?}]}; propose_set_weekly_sessions {sessions: [{site, day, who?, hours, billed_rate?, sub_rate?, note?}]}. Each one appears with an Apply button; nothing is saved until they tap it. Say so in your reply.`;
 function queuePrompt(text) {
   const mine = S.questions.filter(q => q.askedBy === S.me && q.space === S.space && q.status === "answered").slice(0, 4).reverse();
   const history = mine.map(q => `EARLIER QUESTION: ${q.text}\nYOUR EARLIER ANSWER: ${q.answer}`).join("\n\n");
@@ -2489,6 +2617,15 @@ app.addEventListener("click", e => {
     else { rm.dataset.confirm = "1"; rm.textContent = "Confirm remove"; rm.style.color = "var(--crit)"; }
     return;
   }
+  if (e.target.closest("[data-next-period]")) { const per = sitePeriod(), from = addDays(per.to, 1), next = { from, to: addDays(from, 27) };
+    write(db => S.sitesMeta ? db.doc("meta/sites").update(next) : db.doc("meta/sites").set(next), `New period: ${fmtDay(next.from)} to ${fmtDay(next.to)}`); return; }
+  const si = e.target.closest("[data-site-inv]");
+  if (si) { const n = siteNumbers(), x = n.sites.find(v => v.site === si.dataset.siteInv); if (!x || !(x.amount > 0)) return;
+    const key = `${n.per.from}_${slug(x.site)}`; if (billDoc(key)) return; si.disabled = true;
+    const line = biz().serviceLines.find(l => /contract/i.test(l)) || biz().defaultLine;
+    write(async db => { const ref = await db.collection("invoices").add({ client: x.site.slice(0, 24), kind: "contract", serviceLine: line, amount: Math.round(x.amount * 100) / 100, issued: todayKey, due: addDays(todayKey, 30),
+        note: `${+x.hours.toFixed(2)} hrs, ${fmtDay(n.per.from)}–${fmtDay(n.per.to)}`.slice(0, 80), paidDate: null });
+      await db.doc(`billing/${key}`).set({ site: x.site, from: n.per.from, to: n.per.to, invoiceId: ref?.id || null, amount: x.amount, hours: x.hours }); }, `Invoice for ${x.site} added`); return; }
   const sd = e.target.closest("[data-stmt-dl]"); if (sd) { sd.disabled = true; stmtDownload(sd.dataset.stmtDl).finally(() => { sd.disabled = false; }); return; }
   const po = e.target.closest("[data-plan-open]"); if (po) { S.planOpen ||= new Set(); const id = po.dataset.planOpen; if (S.planOpen.has(id)) S.planOpen.delete(id); else S.planOpen.add(id); }
   const pb = e.target.closest("[data-plan-basis]"); if (pb) { const basis = pb.dataset.planBasis; write(db => S.plan ? db.doc("meta/plan").update({ basis }) : db.doc("meta/plan").set({ income: [], spending: [], basis }), basis === "real" ? "Using real spending" : "Using your planned amounts"); return; }
@@ -2546,6 +2683,16 @@ app.addEventListener("change", e => {
     if (field === "name" && !v) return;
     savePlan(kind, planLines(kind).map(l => l.id === id ? { ...l, [field]: v } : l), "Saved"); return;
   }
+  if (t.dataset.sess) { const [date, slot] = t.dataset.sess.split("|"), id = heldKey(date, slot);
+    write(db => t.checked ? db.doc(`sessions/${id}`).set({ slot, date, held: true }) : db.doc(`sessions/${id}`).delete()); return; }
+  if (t.dataset.slot) { const [id, field] = t.dataset.slot.split("|"), num = ["hours", "rate", "subRate", "day"].includes(field);
+    const v = num ? Math.max(0, parseFloat(t.value) || 0) : t.value.trim().slice(0, 60); if (field === "site" && !v) return;
+    write(db => db.doc(`slots/${id}`).update({ [field]: v }), "Saved"); return; }
+  if (t.id === "siteFrom" || t.id === "siteTo") { const per = sitePeriod(), next = { ...per, [t.id === "siteFrom" ? "from" : "to"]: t.value };
+    if (!t.value || next.from > next.to) return toast("The period's end has to be after its start.");
+    write(db => S.sitesMeta ? db.doc("meta/sites").update(next) : db.doc("meta/sites").set(next), "Period saved"); return; }
+  if (t.dataset.subpaid) { const [key, who] = t.dataset.subpaid.split("|");
+    write(db => t.checked ? db.doc(`billing/${key}`).set({ who, paid: todayKey }) : db.doc(`billing/${key}`).delete(), t.checked ? "Marked paid" : "Marked unpaid"); return; }
   if (t.id === "stmtPeriod") { S.stmtKey = t.value; render(true); return; }
   if (t.dataset.acct) {
     let v = t.type === "checkbox" ? t.checked : t.value === "" ? null : t.type === "date" ? t.value : parseFloat(t.value);
@@ -2583,6 +2730,13 @@ function writeBiz(patch, msg) {
 }
 app.addEventListener("submit", e => {
   const f = e.target;
+  if (f.id === "slotForm") {
+    e.preventDefault();
+    const v = id => f.querySelector("#" + id).value, slot = { site: v("slotSite").trim().slice(0, 40), who: v("slotWho").trim().slice(0, 40), day: +v("slotDay"), hours: Math.max(0, parseFloat(v("slotHours")) || 0),
+      rate: Math.max(0, parseFloat(v("slotRate")) || 0), subRate: Math.max(0, parseFloat(v("slotSubRate")) || 0), note: v("slotNote").trim().slice(0, 60), active: true };
+    if (slot.site) write(async db => { await db.collection("slots").add(slot); f.reset(); }, `${slot.site} on ${DAYS[slot.day]} added`);
+    return;
+  }
   if (f.id === "planForm") {
     e.preventDefault();
     const kind = f.querySelector("#planKind").value, name = f.querySelector("#planName").value.trim(), amount = parseFloat(f.querySelector("#planAmt").value);
@@ -2708,6 +2862,10 @@ async function start() {
   db.collection("budgets").onSnapshot(s => { S.budgets = docs(s); render(); }, fail);
   db.collection("bills").onSnapshot(s => { S.bills = docs(s); render(); }, fail);
   db.doc("meta/plan").onSnapshot(s => { S.plan = s.exists ? s.data() : null; render(); }, () => {});
+  db.collection("slots").onSnapshot(s => { S.slots = docs(s); render(); }, () => {});
+  db.collection("sessions").where("date", ">=", `${lastMonths(4)[0]}-01`).onSnapshot(s => { S.sessions = docs(s); render(); }, () => {});
+  db.doc("meta/sites").onSnapshot(s => { S.sitesMeta = s.exists ? s.data() : null; render(); }, () => {});
+  db.collection("billing").onSnapshot(s => { S.billing = docs(s); render(); }, () => {});
   db.collection("rewards").onSnapshot(s => { S.rewards = docs(s); render(); }, () => {});
   db.collection("questions").orderBy("askedAt", "desc").limit(60).onSnapshot(s => { S.questions = docs(s); if (S.tab === "ask") render(); }, () => {});
   db.doc("meta/sync").onSnapshot(s => { S.meta = s.exists ? s.data() : null; render(); }, () => {});

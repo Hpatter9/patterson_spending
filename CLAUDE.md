@@ -30,6 +30,7 @@ Household and business budget tracker for the Patterson family. Several Claude s
 - `transactions`, `balances/{date}`, `meta/sync`: written by the sync.
 - `budgets`, `bills`, `rules`: edited on the page. A `rules` doc with `scope: "business"` is a business merchant rule. Picking a business category also moves her other not-yet-picked charges from the same merchant.
 - `invoices`, `mileage`, `taxPayments`, `meta/business`: Business tab.
+- `slots`, `sessions`, `meta/sites`, `billing`: Sites & subs (see below).
 - `meta/plan`: Debt Plan's monthly plan, `{ income: [{id, name, amount}], spending: [...] }`, monthly amounts after taxes.
 - `questions`: the Ask answer queue (see `ASK_QUEUE.md`).
 - `rewards`: card perks and points, edited on the Rewards tab.
@@ -47,7 +48,7 @@ Household and business budget tracker for the Patterson family. Several Claude s
   - monthly badges (`funBadges`)
   - last month "wrapped", plus a grid of facts (`funFacts`), such as coffee runs, meals out, most-visited place, no-spend days, round-ups, gas miles and spending pace
   - Coffee and Amazon are matched by the `COFFEE` and `AMAZON` regexes.
-- **Get In Tune** (her music therapy practice, getintunemusictherapy.com): Overview, Statements, Invoices, Mileage, Taxes, Setup, Fun Facts, Ask. It has its own brand tokens under `body[data-space="biz"]`, taken from her site: indigo #352c73/#4a439e, violet #a12db5, Oswald headings and Assistant text. Her services are the default service lines in `BIZ_DEFAULTS`. Her logo (from static.wixstatic.com, trimmed to 314×112) is embedded in the header as a WebP data URI (`#bizLogo`), on a light background in dark mode.
+- **Get In Tune** (her music therapy practice, getintunemusictherapy.com): Overview, Statements, Sites & subs, Invoices, Mileage, Taxes, Setup, Fun Facts, Ask. It has its own brand tokens under `body[data-space="biz"]`, taken from her site: indigo #352c73/#4a439e, violet #a12db5, Oswald headings and Assistant text. Her services are the default service lines in `BIZ_DEFAULTS`. Her logo (from static.wixstatic.com, trimmed to 314×112) is embedded in the header as a WebP data URI (`#bizLogo`), on a light background in dark mode.
 - Each side keeps its own Ask conversation and suggestions.
 - Budget rows, category bars and merchants open a detail panel. It shows an exact charges − refunds = total breakdown and a pending note (`catMath`), and budget rows carry a short pending/refunds line.
 - **The personal side counts household accounts only** (`homeAccts()`). Net worth, its history (`netWorthSeries()`, built from each snapshot's per-account `balances`) and Ask's net worth all leave out `business: true` accounts. Net Worth & Debt notes how many it left out.
@@ -99,6 +100,13 @@ Household and business budget tracker for the Patterson family. Several Claude s
 - **Statements** (`viewStatements`) replace her monthly "GIT Work Budget" sheet for the accountant: pick a month (or the year so far) and every business transaction is itemized under its category: money in, money out, tax payments, owner's pay, moves between business accounts, and ones that still need a category. Also mileage, and business cash at the start and end from the balance snapshots. Nothing is stored.
   - Downloads go through the page's `downloads` capability: a PDF (jsPDF 2.5.1 + jspdf-autotable 3.8.2, loaded on click from cdnjs with jsdelivr as backup) and a CSV spreadsheet (`csvCell` guards against formulas).
   - Business categories added to match her accountant's lines: Business Coaching, Legal & Accounting, Interest Expense (card interest is matched in `business_rules.json`) and Vehicle Expenses.
+- **Sites & subs** (`viewSites`) replaces the site rows, "Live monthly hours" and "LIve sub recon" tabs of her income and debt tracker sheet.
+  - `slots`: one doc per weekly session `{ site, who, day (0=Sun), hours, rate, subRate (0 when she runs it), note, active }`. A site seen on two days has two slots. Individual clients go in by initials or code only.
+  - `sessions/{date}_{slotId}` `{ slot, date, held: true }`: one per session ticked as held for that date (unticking deletes it). Loaded from 4 months back.
+  - `meta/sites` `{ from, to }` is the billing period (default: this calendar month); "Start next period" runs 4 weeks from the day after.
+  - `siteNumbers()`: held hours × billed rate per site = to invoice; held hours × sub rate per sub = sub pay; weekly schedule × 4.33 = expected per month.
+  - "Create invoice" adds an `invoices` doc (contract, due in 30 days) and `billing/{from}_{site slug}` `{ invoiceId, amount, hours }`. Sub paid is `billing/{from}_sub_{who slug}` `{ who, paid }`.
+  - Ask sees it through `sitesSnapshot()` and can add, change or remove sessions with `propose_set_weekly_sessions` (matched by site + day).
 - **Get In Tune also has Fun Facts** (`viewBizFun`): invoices, mileage, profit and badges. It names clients by their code only.
 - Ask is a Claude companion. It runs on the viewer's own account through the page's ability to call Claude. It can propose changes, which save only when the viewer taps Apply.
   - Its `propose_*` tools (`proposeTools()`) cover budgets, bills, paid status, categories and accounts. `propose_update_account` also sets the Debt Plan fields (minimum, 0% end date, rate after, amount on the promo, paid in full), and `propose_set_plan_lines` adds, replaces (same name) or removes (amount 0) monthly plan lines, reading `meta/plan` fresh when applied. So Marlys can paste her debt list into Ask instead of typing it. The answer queue accepts the same tools (up to 20 per answer).
