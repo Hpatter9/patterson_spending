@@ -175,6 +175,7 @@ class PriorityMerchantTest(unittest.TestCase):
         self.assertEqual(categorize("BILT PAYMENT", -4000, rules), "Rent")
         self.assertEqual(categorize("CITY PARKING GARAGE", -12, rules), "Transportation")
         self.assertEqual(categorize("HYUNDAI MOTOR FIN", -450, rules), "Car Payment")
+        self.assertEqual(categorize("HUNTINGTON NATL BK LOAN PMT", -450, rules), "Car Payment")
         self.assertEqual(categorize("NORTHWESTERN MUTUAL ISP", -200, rules), "Life Insurance")
         self.assertEqual(categorize("PERSHING BROKERAGE", -100, rules), "Transfer")
 
