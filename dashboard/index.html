@@ -303,6 +303,9 @@ small.pct { color: var(--muted); }
 .sg-body p { margin: 0; color: var(--ink-2); font-size: .92rem; }
 .sg-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .pill.sg-hi { background: color-mix(in srgb, var(--warn-fill) 22%, var(--surface)); color: var(--warn); }
+.plan-cats summary { cursor: pointer; font-size: .82rem; color: var(--accent); font-weight: 600; }
+.plan-cat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px 12px; padding: 8px 0 2px; font-size: .85rem; }
+.plan-cat-grid label { display: flex; gap: 6px; align-items: center; }
 .stmt-bar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: end; justify-content: space-between; }
 .stmt-bar label { display: grid; gap: 4px; font-size: .85rem; color: var(--ink-2); }
 .stmt-dl { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -778,8 +781,32 @@ function debtInfo(a) {
 // Minimums first. Extra goes to balances charging interest, highest rate first (issuers put payments above the minimum
 // on the highest-rate part). Then to 0% promos, nearest deadline first, up to the monthly amount that clears each in time.
 // Anything left goes to the nearest promo, then to the smallest remaining balance.
+// Real spending for the Debt Plan. Each spending line can be matched to bank categories (`cats` on the line; when it has
+// none saved, a guess from its name). Real money out = the synced household spending (every category, counted once,
+// averaged over the last full months) + the typed amounts of lines matched to no category (rent or savings paid by
+// transfer, which the sync doesn't count as spending).
+const SPEND_CATS = CATEGORIES.filter(c => !NOT_SPENDING.has(c));
+const PLAN_GUESS = [[/food|dining|restaurant|grocer|drink|meals/i, ["Groceries", "Dining"]], [/\bgas\b|fuel/i, ["Gas"]], [/insur/i, ["Insurance"]], [/phone|internet|utilit|electric/i, ["Utilities"]], [/subscri|streaming/i, ["Subscriptions"]]];
+const lineCats = l => Array.isArray(l.cats) ? l.cats.filter(c => SPEND_CATS.includes(c)) : (PLAN_GUESS.find(([r]) => r.test(l.name || ""))?.[1] || []);
+function realSpend() {
+  const earliest = S.txns.reduce((m, t) => t.date && (!m || t.date < m) ? t.date : m, null);
+  let months = earliest ? monthsBack(3).filter(m => `${m}-01` >= earliest) : [];
+  const partial = !months.length && !!earliest; if (partial) months = monthsBack(1).filter(m => `${m}-31` >= earliest);
+  const avg = new Map(), now = spendByCat(thisMonth);
+  for (const m of months) for (const [c, v] of spendByCat(m)) avg.set(c, (avg.get(c) || 0) + v / months.length);
+  const sumOf = (map, cats) => cats.reduce((t, c) => t + (map.get(c) || 0), 0);
+  const lines = planLines("spending").map(l => { const cats = lineCats(l); return { l, cats, avg: sumOf(avg, cats), now: sumOf(now, cats) }; });
+  const used = new Set(lines.flatMap(x => x.cats));
+  const other = [...new Set([...avg.keys(), ...now.keys()])].filter(c => !used.has(c)).map(c => ({ c, avg: avg.get(c) || 0, now: now.get(c) || 0 }))
+    .filter(x => x.avg >= 1 || x.now >= 1).sort((a, b) => b.avg - a.avg || b.now - a.now);
+  const synced = [...avg.values()].reduce((t, v) => t + v, 0), typed = lines.filter(x => !x.cats.length).reduce((t, x) => t + (+x.l.amount || 0), 0);
+  return { months, partial, lines, other, synced, typed, total: synced + typed, has: months.length > 0 && synced > 0,
+    otherAvg: other.reduce((t, x) => t + x.avg, 0), otherNow: other.reduce((t, x) => t + x.now, 0) };
+}
+const planBasis = () => S.plan?.basis === "plan" ? "plan" : "real";
 function debtPlan() {
-  const inc = lineSum("income"), out = lineSum("spending");
+  const rs = realSpend(), planned = lineSum("spending"), useReal = planBasis() === "real" && rs.has && planLines("spending").length > 0;
+  const inc = lineSum("income"), out = useReal ? rs.total : planned;
   const all = debtAccts().map(debtInfo), list = all.filter(d => !d.a.payInFull && d.bal > 0), payInFull = all.filter(d => d.a.payInFull);
   const mins = list.reduce((t, d) => t + d.min, 0), avail = inc - out - mins;
   let extra = Math.max(0, avail);
@@ -799,7 +826,7 @@ function debtPlan() {
     const leftAtEnd = d.live ? Math.max(0, d.promoBal - promoPaid * d.months) : 0;
     return { ...d, extra: x, pay, why: why.get(d) || "", promoPaid, short: d.live ? Math.max(0, d.need - promoPaid) : 0, leftAtEnd }; })
     .sort((x, y) => y.extra - x.extra || y.rate - x.rate || y.bal - x.bal);
-  return { inc, out, mins, avail, rows, payInFull, left: extra, owed: list.reduce((t, d) => t + d.bal, 0) };
+  return { inc, out, mins, avail, rows, payInFull, left: extra, owed: list.reduce((t, d) => t + d.bal, 0), rs, planned, useReal, availPlan: inc - planned - mins };
 }
 const lastMonthLeft = () => { const m = monthsBack(1)[0]; return m ? { m, inc: incomeFor(m), out: total(spendByCat(m)) } : null; };
 function promoAlerts(p) {
@@ -809,6 +836,26 @@ const debtName = a => `${esc(a.name)}${a.last4 ? ` <small style="display:inline"
 function acctDate(a, field, label) {
   const v = a[field] || "";
   return S.canWrite ? `<label>${label} <input type="date" id="${field}-${esc(a.id)}" data-acct="${esc(a.id)}" data-field="${field}" value="${esc(v)}"></label>` : (v ? `<span>${label} ${esc(fmtDay(v))}</span>` : "");
+}
+// A spending line: planned amount, the real average from its matched bank categories, this month so far, and the matching.
+function spendLineRows(rs) {
+  if (!rs.lines.length) return `<p class="empty">Nothing here yet.</p>`;
+  const per = rs.months.length > 1 ? `${rs.months.length}-month average` : rs.partial ? "last month (partial)" : "last month";
+  return rs.lines.map(({ l, cats, avg, now }) => { const open = S.planOpen?.has(l.id);
+    const mates = rs.lines.filter(x => x.l.id !== l.id && x.cats.some(c => cats.includes(c))); // lines sharing a category are compared together
+    const plan = +l.amount || 0, groupPlan = plan + mates.reduce((t, x) => t + (+x.l.amount || 0), 0), over = cats.length && rs.has && avg > groupPlan * 1.1 + 5;
+    const real = !cats.length ? `<span>Typed amount · not matched to bank categories, so it counts as typed (for things paid by transfer, like rent)</span>`
+      : !rs.has ? `<span>Matched to ${esc(cats.join(" + "))} · real numbers appear after a full month of syncs</span>`
+      : `<span><b class="${over ? "s-crit" : "s-good"}">${usd0.format(avg)}/mo real</b> (${per}) · ${usd0.format(now)} so far in ${monthName(thisMonth, "short")} · ${esc(cats.join(" + "))}${mates.length ? ` · shared with ${esc(mates.map(x => x.l.name).join(", "))}, so compare with ${usd0.format(groupPlan)} planned together` : ""}</span>${over ? ` <span class="pill sg-hi">${usd0.format(avg - groupPlan)} over plan</span>` : ""}`;
+    const pick = S.canWrite ? `<details class="plan-cats" ${open ? "open" : ""}><summary data-plan-open="${esc(l.id)}">Match bank categories</summary><p class="row-note" style="margin:6px 0 0">A matched line counts what's really spent in these categories instead of its planned amount. If part of it is paid by transfer, like rent, put that part on its own line with nothing matched.</p><div class="plan-cat-grid">${SPEND_CATS.map(c => `<label><input type="checkbox" id="pc-${esc(l.id)}-${slug(c)}" data-plan-cat="${esc(l.id)}|${esc(c)}" ${cats.includes(c) ? "checked" : ""} style="width:auto"> ${esc(c)}</label>`).join("")}</div></details>` : "";
+    return S.canWrite ? `<div class="acct"><div class="edit">
+      <label>Name <input id="pl-n-${esc(l.id)}" maxlength="60" data-plan-line="spending|${esc(l.id)}|name" value="${esc(l.name)}"></label>
+      <label>Planned $ <input type="number" step="any" min="0" inputmode="decimal" id="pl-a-${esc(l.id)}" data-plan-line="spending|${esc(l.id)}|amount" value="${esc(l.amount ?? "")}"></label>
+      <button class="btn link" data-plan-del="spending|${esc(l.id)}" aria-label="Remove ${esc(l.name)}">Remove</button></div>
+      <div class="edit">${real}</div>${pick}</div>`
+      : `<div class="acct"><div>${esc(l.name)}<div class="row-note">${real}</div></div><div class="num">${usd0.format(plan)}</div></div>`; }).join("")
+    + (rs.has && rs.other.length ? `<div class="acct"><div><b>Everything else</b><div class="row-note">Real spending in categories no line is matched to: ${rs.other.slice(0, 8).map(x => `${esc(x.c)} ${usd0.format(x.avg)}`).join(", ")}${rs.other.length > 8 ? "…" : ""}. Match them to a line above, or add a line for them.</div></div>
+      <div class="num"><b>${usd0.format(rs.otherAvg)}/mo</b><div class="row-note">${usd0.format(rs.otherNow)} so far</div></div></div>` : "");
 }
 function planLineRows(kind) {
   const ls = planLines(kind);
@@ -843,7 +890,7 @@ function viewPlan() {
   return `
   ${alerts.length ? `<div class="notice crit"><b>${alerts.join(". ")}.</b> That balance may be charging interest now. Check the card's app or statement, then update it under Debts below.</div>` : ""}
   <div class="figures">
-    <div class="fig"><div class="label">Extra for debt / month</div><div class="value ${p.avail < 0 ? "s-crit" : ""}">${hasPlan ? usd0.format(p.avail) : "—"}</div><div class="sub">${hasPlan ? `${usd0.format(p.inc)} in − ${usd0.format(p.out)} spending − ${usd0.format(p.mins)} minimums` : "Fill in your monthly plan below"}</div></div>
+    <div class="fig"><div class="label">Extra for debt / month</div><div class="value ${p.avail < 0 ? "s-crit" : ""}">${hasPlan ? usd0.format(p.avail) : "—"}</div><div class="sub">${hasPlan ? `${usd0.format(p.inc)} in − ${usd0.format(p.out)} ${p.useReal ? "real spending" : "planned spending"} − ${usd0.format(p.mins)} minimums${p.useReal && Math.abs(p.availPlan - p.avail) >= 1 ? ` · your plan said ${usd0.format(p.availPlan)}` : ""}` : "Fill in your monthly plan below"}</div></div>
     <div class="fig"><div class="label">Total owed</div><div class="value">${usd0.format(p.owed)}</div><div class="sub">${plural(p.rows.length, "debt")}${charging.length ? ` · ${usd0.format(charging.reduce((t, r) => t + r.interestBal, 0))} charging interest` : ""}</div></div>
     <div class="fig"><div class="label">On 0% promos</div><div class="value">${usd0.format(promoTotal)}</div><div class="sub">${promos.length ? `Next ends ${fmtDay(promos[0].a.promoEnd)}` : "None entered"}</div></div>
     <div class="fig"><div class="label">Left over last month</div><div class="value ${lm && lm.inc - lm.out < 0 ? "s-crit" : ""}">${lm && (lm.inc || lm.out) ? usd0.format(lm.inc - lm.out) : "—"}</div><div class="sub">${lm ? `${monthName(lm.m, "short")}, from the household accounts` : ""}</div></div>
@@ -862,13 +909,15 @@ function viewPlan() {
     <section class="panel">
       <div class="panel-head"><h2>Monthly plan</h2><p>What you expect each month. Change it any time.</p></div>
       <h3>Money in · ${usd0.format(p.inc)}</h3>${planLineRows("income")}
-      <h3>Spending · ${usd0.format(p.out)}</h3>${planLineRows("spending")}
+      <h3>Spending · ${usd0.format(p.planned)} planned${p.rs.has ? ` · ${usd0.format(p.rs.total)} real` : ""}</h3>
+      ${p.rs.has && planLines("spending").length ? `<div class="seg rw-seg" role="group" aria-label="Spending used for the plan">${[["real", "Use real spending"], ["plan", "Use my planned amounts"]].map(([k, l]) => `<button aria-pressed="${planBasis() === k}" data-plan-basis="${k}" ${S.canWrite ? "" : "disabled"}>${l}</button>`).join("")}</div>` : ""}
+      ${spendLineRows(p.rs)}
       ${S.canWrite ? `<form class="add" id="planForm">
         <label>Type<select id="planKind"><option value="spending">Spending</option><option value="income">Money in</option></select></label>
         <label>Name<input id="planName" required maxlength="60" placeholder="Rent and car"></label>
         <label>$ / month<input id="planAmt" type="number" min="0" step="0.01" required placeholder="1250"></label>
         <button class="btn primary" type="submit">Add</button></form>` : ""}
-      <p class="privacy">Money in is after taxes. Leave card payments out of spending: the minimums come from Debts below.</p>
+      <p class="privacy">Money in is after taxes. Leave card payments out of spending: the minimums come from Debts below. Real spending is the household accounts' synced spending (Get In Tune's accounts are left out), counted once per category, plus typed lines matched to no category.</p>
     </section>
   </div>
   <section class="panel">
@@ -881,8 +930,10 @@ function viewPlan() {
 function planSnapshot() { // for Ask
   const p = debtPlan(), lines = [];
   if (planLines("income").length || planLines("spending").length) {
-    lines.push(`Monthly plan: ${usd0.format(p.inc)} in (after taxes) − ${usd0.format(p.out)} planned spending − ${usd0.format(p.mins)} debt minimums = ${usd0.format(p.avail)} extra for debt.`);
-    for (const k of ["income", "spending"]) for (const l of planLines(k)) lines.push(`- ${k === "income" ? "in" : "out"}: ${l.name} ${usd0.format(+l.amount || 0)}/mo`);
+    lines.push(`Monthly plan: ${usd0.format(p.inc)} in (after taxes) − ${usd0.format(p.out)} ${p.useReal ? "REAL spending (synced average + typed lines not matched to categories)" : "planned spending"} − ${usd0.format(p.mins)} debt minimums = ${usd0.format(p.avail)} extra for debt.${p.useReal ? ` With the planned spending (${usd0.format(p.planned)}) it would be ${usd0.format(p.availPlan)}.` : ""}`);
+    for (const l of planLines("income")) lines.push(`- in: ${l.name} ${usd0.format(+l.amount || 0)}/mo`);
+    for (const x of p.rs.lines) lines.push(`- out: ${x.l.name} planned ${usd0.format(+x.l.amount || 0)}/mo${x.cats.length ? `; matched to ${x.cats.join(" + ")}${p.rs.has ? `: real ${usd0.format(x.avg)}/mo, ${usd0.format(x.now)} so far this month` : ""}` : "; not matched to bank categories (counts as typed)"}`);
+    if (p.rs.has && p.rs.other.length) lines.push(`- real spending in categories no line is matched to: ${p.rs.other.map(x => `${x.c} ${usd0.format(x.avg)}/mo`).join(", ")}`);
   }
   for (const r of p.rows) lines.push(`- ${r.a.name}${r.a.last4 ? " ·" + r.a.last4 : ""}: owes ${usd0.format(r.bal)}, minimum ${usd0.format(r.min)}, plan pays ${usd0.format(r.pay)}${r.live ? `; ${usd0.format(r.promoBal)} at 0% until ${r.a.promoEnd}${r.reg ? ` then ${r.reg}%` : ""}, needs ${usd0.format(r.need)}/mo to clear in time` : r.ended ? `; 0% promo ENDED ${r.a.promoEnd}` : ""}${r.interestBal > 0 && r.rate ? `; ${usd0.format(r.interestBal)} charging ${r.rate}%` : ""}`);
   return lines;
@@ -2141,17 +2192,17 @@ function proposeTools(reply) {
         return propose(`Update ${a.name}${a.last4 ? ` (${a.last4})` : ""}: ${parts.join(", ")}`, db => db.doc(`accounts/${a.id}`).update(patch));
       } },
     { name: "propose_set_plan_lines", description: "Propose adding or changing lines in the Debt Plan's monthly plan: money coming in each month (after taxes) and planned monthly spending. Card payments are never spending lines; minimums come from the accounts. A line with the same name is replaced; an amount of 0 removes it. Put all the lines in one call.",
-      inputSchema: { type: "object", properties: { lines: { type: "array", items: { type: "object", properties: { kind: { type: "string", enum: ["income", "spending"] }, name: { type: "string" }, monthly_amount: { type: "number" } }, required: ["kind", "name", "monthly_amount"] } } }, required: ["lines"] },
+      inputSchema: { type: "object", properties: { lines: { type: "array", items: { type: "object", properties: { kind: { type: "string", enum: ["income", "spending"] }, name: { type: "string" }, monthly_amount: { type: "number" }, categories: { type: "array", items: { type: "string", enum: SPEND_CATS }, description: "Spending lines only: the bank categories this line covers, so the plan can show what's really spent. [] means none (paid by transfer, like rent). Leave out to keep the current matching." } }, required: ["kind", "name", "monthly_amount"] } } }, required: ["lines"] },
       execute({ lines }) {
-        const ls = (Array.isArray(lines) ? lines : []).slice(0, 40).map(l => ({ kind: l?.kind === "income" ? "income" : l?.kind === "spending" ? "spending" : null, name: String(l?.name || "").trim().slice(0, 60), amount: money(l?.monthly_amount) }));
+        const ls = (Array.isArray(lines) ? lines : []).slice(0, 40).map(l => ({ kind: l?.kind === "income" ? "income" : l?.kind === "spending" ? "spending" : null, name: String(l?.name || "").trim().slice(0, 60), amount: money(l?.monthly_amount), cats: l?.kind === "spending" && Array.isArray(l?.categories) ? SPEND_CATS.filter(c => l.categories.includes(c)) : undefined }));
         if (!ls.length || ls.some(l => !l.kind || !l.name)) throw new Error("Each line needs kind (income or spending), name and monthly_amount.");
-        const label = ls.map(l => l.amount ? `${l.kind === "income" ? "in" : "out"}: ${l.name} ${usd.format(l.amount)}` : `remove ${l.name}`).join("; ");
+        const label = ls.map(l => l.amount ? `${l.kind === "income" ? "in" : "out"}: ${l.name} ${usd.format(l.amount)}${l.cats ? ` (${l.cats.length ? l.cats.join(" + ") : "no bank categories"})` : ""}` : `remove ${l.name}`).join("; ");
         return propose(`Monthly plan · ${label}`, async db => {
           const ref = db.doc("meta/plan"), cur = await ref.get(), doc = cur.exists ? cur.data() : null, next = { income: [...(doc?.income || [])], spending: [...(doc?.spending || [])] };
           for (const l of ls) { const list = next[l.kind], i = list.findIndex(x => x?.name?.toLowerCase() === l.name.toLowerCase());
             if (!l.amount) { if (i >= 0) list.splice(i, 1); }
-            else if (i >= 0) list[i] = { ...list[i], name: l.name, amount: l.amount };
-            else list.push({ id: Math.random().toString(36).slice(2, 9), name: l.name, amount: l.amount }); }
+            else if (i >= 0) list[i] = { ...list[i], name: l.name, amount: l.amount, ...(l.cats ? { cats: l.cats } : {}) };
+            else list.push({ id: Math.random().toString(36).slice(2, 9), name: l.name, amount: l.amount, ...(l.cats ? { cats: l.cats } : {}) }); }
           await (doc ? ref.update(next) : ref.set(next));
         });
       } },
@@ -2174,7 +2225,7 @@ function askUnavailable() {
 const QUEUE_ACTIONS_HELP = `
 You cannot call tools in this mode. If the person asks for a change (or clearly agrees to one), propose it by ending your reply with a fenced block that starts with \`\`\`actions and contains a JSON array like:
 [{"tool": "propose_set_budget", "input": {"category": "Dining", "monthly_limit": 400}}]
-Available tools and inputs: propose_set_budget {category, monthly_limit}; propose_add_bill {name, due_day, amount, autopay}; propose_mark_bill_paid {bill_name, paid}; propose_recategorize {merchant_text, category, month?}; propose_update_account {account_name, apr?, credit_limit?, monthly_payment?, balance?, promo_end?, rate_after?, promo_amount?, pay_in_full?} (one entry per account); propose_set_plan_lines {lines: [{kind: "income"|"spending", name, monthly_amount}]}. Each one appears with an Apply button; nothing is saved until they tap it. Say so in your reply.`;
+Available tools and inputs: propose_set_budget {category, monthly_limit}; propose_add_bill {name, due_day, amount, autopay}; propose_mark_bill_paid {bill_name, paid}; propose_recategorize {merchant_text, category, month?}; propose_update_account {account_name, apr?, credit_limit?, monthly_payment?, balance?, promo_end?, rate_after?, promo_amount?, pay_in_full?} (one entry per account); propose_set_plan_lines {lines: [{kind: "income"|"spending", name, monthly_amount, categories?}]}. Each one appears with an Apply button; nothing is saved until they tap it. Say so in your reply.`;
 function queuePrompt(text) {
   const mine = S.questions.filter(q => q.askedBy === S.me && q.space === S.space && q.status === "answered").slice(0, 4).reverse();
   const history = mine.map(q => `EARLIER QUESTION: ${q.text}\nYOUR EARLIER ANSWER: ${q.answer}`).join("\n\n");
@@ -2439,6 +2490,8 @@ app.addEventListener("click", e => {
     return;
   }
   const sd = e.target.closest("[data-stmt-dl]"); if (sd) { sd.disabled = true; stmtDownload(sd.dataset.stmtDl).finally(() => { sd.disabled = false; }); return; }
+  const po = e.target.closest("[data-plan-open]"); if (po) { S.planOpen ||= new Set(); const id = po.dataset.planOpen; if (S.planOpen.has(id)) S.planOpen.delete(id); else S.planOpen.add(id); }
+  const pb = e.target.closest("[data-plan-basis]"); if (pb) { const basis = pb.dataset.planBasis; write(db => S.plan ? db.doc("meta/plan").update({ basis }) : db.doc("meta/plan").set({ income: [], spending: [], basis }), basis === "real" ? "Using real spending" : "Using your planned amounts"); return; }
   const pd = e.target.closest("[data-plan-del]");
   if (pd) { const [kind, id] = pd.dataset.planDel.split("|"); savePlan(kind, planLines(kind).filter(l => l.id !== id), "Removed"); return; }
   const delA = e.target.closest("[data-del-acct]");
@@ -2482,6 +2535,11 @@ app.addEventListener("change", e => {
       await db.doc(`transactions/${t.dataset.txn}`).update({ category: cat, categoryLocked: true });
       if (key.length >= 3 && !NOT_SPENDING.has(cat) && cat !== "Uncategorized") await db.doc(`rules/${slug(key)}`).set({ merchant: key, category: cat });
     }, key.length >= 3 && !NOT_SPENDING.has(cat) && cat !== "Uncategorized" ? `Saved. Future “${key}” charges go to ${cat}.` : "Category saved");
+  }
+  if (t.dataset.planCat) {
+    const [id, cat] = t.dataset.planCat.split("|"), l = planLines("spending").find(x => x.id === id); if (!l) return;
+    const cats = new Set(lineCats(l)); if (t.checked) cats.add(cat); else cats.delete(cat);
+    savePlan("spending", planLines("spending").map(x => x.id === id ? { ...x, cats: SPEND_CATS.filter(c => cats.has(c)) } : x), "Saved"); return;
   }
   if (t.dataset.planLine) {
     const [kind, id, field] = t.dataset.planLine.split("|"), v = field === "amount" ? Math.max(0, parseFloat(t.value) || 0) : t.value.trim();
