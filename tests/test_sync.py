@@ -178,6 +178,7 @@ class PriorityMerchantTest(unittest.TestCase):
         self.assertEqual(categorize("HUNTINGTON NATL BK LOAN PMT", -450, rules), "Car Payment")
         self.assertEqual(categorize("NORTHWESTERN MUTUAL ISP", -200, rules), "Life Insurance")
         self.assertEqual(categorize("PERSHING BROKERAGE", -100, rules), "Transfer")
+        self.assertEqual(categorize("Zelle payment from Get in Tune, Inc.", 1000, rules), "Income")
         from sync.categorize import BUSINESS_RULES
         biz = load_rules(BUSINESS_RULES)
         self.assertEqual(categorize("HUNTINGTON NATL BK LOAN PMT", -450, biz), "Vehicle Expenses")

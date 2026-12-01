@@ -1,7 +1,8 @@
 {
   "priority_merchants": {
     "BILT": "Rent",
-    "DRYDEN": "Rent"
+    "DRYDEN": "Rent",
+    "GET IN TUNE": "Income"
   },
   "merchants": {
     "KROGER": "Groceries",

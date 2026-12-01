@@ -834,6 +834,19 @@ function debtPlan() {
   return { inc, out, mins, avail, rows, payInFull, left: extra, owed: list.reduce((t, d) => t + d.bal, 0), rs, planned, useReal, availPlan: inc - planned - mins };
 }
 const lastMonthLeft = () => { const m = monthsBack(1)[0]; return m ? { m, inc: incomeFor(m), out: total(spendByCat(m)) } : null; };
+// Family left over: household and Get In Tune together, for one month. Moves between their own accounts are left out:
+// pay from Get In Tune into the household (household Income from GET IN TUNE) and the business's owner draws cancel out.
+// Her Grow pay lands in a Get In Tune account, so it's only seen here. Mileage isn't cash, so it's left out.
+const FROM_GIT = /GET\s*IN\s*TUNE/i;
+function familyFor(m) {
+  if (!bizIds().length) return null;
+  const from = `${m}-01`, to = `${m}-31`, inM = t => t.date?.startsWith(m);
+  const hhInc = S.txns.filter(t => inM(t) && t.category === "Income");
+  const fromGit = hhInc.filter(t => FROM_GIT.test(`${t.payee || ""} ${t.description || ""}`)).reduce((a, t) => a + t.amount, 0);
+  const b = pnl(from, to), tax = -S.bizTxns.filter(t => t.date >= from && t.date <= to && t.category === "Tax Payment").reduce((a, t) => a + t.amount, 0);
+  const inc = hhInc.reduce((a, t) => a + t.amount, 0) - fromGit + b.income, out = total(spendByCat(m)) + b.expense + tax;
+  return { m, inc, out, left: inc - out, bizIncome: b.income, bizOut: b.expense + tax, todoN: b.todoN };
+}
 function promoAlerts(p) {
   return p.rows.filter(r => r.ended && r.bal > 0).map(r => `${esc(r.a.name)}${r.a.last4 ? " ·" + esc(r.a.last4) : ""}'s 0% promo ended ${fmtDay(r.a.promoEnd)}`);
 }
@@ -898,6 +911,7 @@ function viewPlan() {
     <div class="fig"><div class="label">Extra for debt / month</div><div class="value ${p.avail < 0 ? "s-crit" : ""}">${hasPlan ? usd0.format(p.avail) : "—"}</div><div class="sub">${hasPlan ? `${usd0.format(p.inc)} in − ${usd0.format(p.out)} ${p.useReal ? "real spending" : "planned spending"} − ${usd0.format(p.mins)} minimums${p.useReal && Math.abs(p.availPlan - p.avail) >= 1 ? ` · your plan said ${usd0.format(p.availPlan)}` : ""}` : "Fill in your monthly plan below"}</div></div>
     <div class="fig"><div class="label">Total owed</div><div class="value">${usd0.format(p.owed)}</div><div class="sub">${plural(p.rows.length, "debt")}${charging.length ? ` · ${usd0.format(charging.reduce((t, r) => t + r.interestBal, 0))} charging interest` : ""}</div></div>
     <div class="fig"><div class="label">On 0% promos</div><div class="value">${usd0.format(promoTotal)}</div><div class="sub">${promos.length ? `Next ends ${fmtDay(promos[0].a.promoEnd)}` : "None entered"}</div></div>
+    ${(() => { const f = lm && familyFor(lm.m); return f && (f.inc || f.out) ? `<div class="fig"><div class="label">Family left over last month</div><div class="value ${f.left < 0 ? "s-crit" : ""}">${usd0.format(f.left)}</div><div class="sub">${monthName(f.m, "short")}: ${usd0.format(f.inc)} in − ${usd0.format(f.out)} out, household and Get In Tune together (incl. ${usd0.format(f.bizIncome)} into Get In Tune)${f.todoN ? ` · ${plural(f.todoN, "business transaction")} still need a category` : ""}</div></div>` : ""; })()}
     <div class="fig"><div class="label">Left over last month</div><div class="value ${lm && lm.inc - lm.out < 0 ? "s-crit" : ""}">${lm && (lm.inc || lm.out) ? usd0.format(lm.inc - lm.out) : "—"}</div><div class="sub">${lm ? `${monthName(lm.m, "short")}, from the household accounts` : ""}</div></div>
   </div>
   <section class="panel">
@@ -938,6 +952,8 @@ function planSnapshot() { // for Ask
     lines.push(`Monthly plan: ${usd0.format(p.inc)} in (after taxes) − ${usd0.format(p.out)} ${p.useReal ? "REAL spending (synced average + typed lines not matched to categories)" : "planned spending"} − ${usd0.format(p.mins)} debt minimums = ${usd0.format(p.avail)} extra for debt.${p.useReal ? ` With the planned spending (${usd0.format(p.planned)}) it would be ${usd0.format(p.availPlan)}.` : ""}`);
     for (const l of planLines("income")) lines.push(`- in: ${l.name} ${usd0.format(+l.amount || 0)}/mo`);
     for (const x of p.rs.lines) lines.push(`- out: ${x.l.name} planned ${usd0.format(+x.l.amount || 0)}/mo${x.cats.length ? `; matched to ${x.cats.join(" + ")}${p.rs.has ? `: real ${usd0.format(x.avg)}/mo, ${usd0.format(x.now)} so far this month` : ""}` : "; not matched to bank categories (counts as typed)"}`);
+    const lmF = lastMonthLeft(), fam = lmF && familyFor(lmF.m);
+    if (fam) lines.push(`- Family left over in ${monthName(fam.m)} (household + Get In Tune, moves between their own accounts left out; her Grow pay lands in Get In Tune): ${usd0.format(fam.inc)} in − ${usd0.format(fam.out)} out = ${usd0.format(fam.left)}.`);
     if (p.rs.has && p.rs.other.length) lines.push(`- real spending in categories no line is matched to: ${p.rs.other.map(x => `${x.c} ${usd0.format(x.avg)}/mo`).join(", ")}`);
   }
   for (const r of p.rows) lines.push(`- ${r.a.name}${r.a.last4 ? " ·" + r.a.last4 : ""}: owes ${usd0.format(r.bal)}, minimum ${usd0.format(r.min)}, plan pays ${usd0.format(r.pay)}${r.live ? `; ${usd0.format(r.promoBal)} at 0% until ${r.a.promoEnd}${r.reg ? ` then ${r.reg}%` : ""}, needs ${usd0.format(r.need)}/mo to clear in time` : r.ended ? `; 0% promo ENDED ${r.a.promoEnd}` : ""}${r.interestBal > 0 && r.rate ? `; ${usd0.format(r.interestBal)} charging ${r.rate}%` : ""}`);
@@ -2671,10 +2687,13 @@ app.addEventListener("change", e => {
   if (t.dataset.txn) {
     const txn = S.txns.find(x => x.id === t.dataset.txn), cat = t.value;
     const key = merchantKey(txn);
+    // Money coming in (a refund, or a friend paying you back by Venmo) is sorted once and not turned into a rule,
+    // or every future Venmo would land in that category.
+    const learn = key.length >= 3 && !NOT_SPENDING.has(cat) && cat !== "Uncategorized" && (+txn?.amount || 0) < 0;
     write(async db => {
       await db.doc(`transactions/${t.dataset.txn}`).update({ category: cat, categoryLocked: true });
-      if (key.length >= 3 && !NOT_SPENDING.has(cat) && cat !== "Uncategorized") await db.doc(`rules/${slug(key)}`).set({ merchant: key, category: cat });
-    }, key.length >= 3 && !NOT_SPENDING.has(cat) && cat !== "Uncategorized" ? `Saved. Future “${key}” charges go to ${cat}.` : "Category saved");
+      if (learn) await db.doc(`rules/${slug(key)}`).set({ merchant: key, category: cat });
+    }, learn ? `Saved. Future “${key}” charges go to ${cat}.` : "Category saved");
   }
   if (t.dataset.planCat) {
     const [id, cat] = t.dataset.planCat.split("|"), l = planLines("spending").find(x => x.id === id); if (!l) return;
