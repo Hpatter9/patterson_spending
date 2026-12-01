@@ -303,6 +303,9 @@ small.pct { color: var(--muted); }
 .sg-body p { margin: 0; color: var(--ink-2); font-size: .92rem; }
 .sg-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .pill.sg-hi { background: color-mix(in srgb, var(--warn-fill) 22%, var(--surface)); color: var(--warn); }
+.cash-week summary { cursor: pointer; }
+.cash-item { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto auto; gap: 4px 10px; align-items: baseline; padding: 4px 0; font-size: .88rem; border-top: 1px dashed var(--line); }
+.cash-item.skipped { opacity: .55; text-decoration: line-through; }
 .sess-row { gap: 6px 8px; }
 .sess { display: inline-flex; gap: 5px; align-items: center; padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; font-size: .82rem; }
 .sess.on { background: var(--accent-soft); border-color: transparent; color: var(--ink); }
@@ -341,7 +344,7 @@ const SPACES = {
   home: { title: "Patterson Spending", tabs: [["month", "This Month"], ["where", "Where It Goes"], ["worth", "Net Worth & Debt"], ["plan", "Debt Plan"], ["bills", "Bills"], ["rewards", "Rewards"], ["grow", "Grow"], ["fun", "Fun Facts"], ["ask", "Ask"]] },
   biz: { title: "Get In Tune", sub: "Therapy & coaching for life's big changes", tabs: [["biz:overview", "Overview"], ["biz:statements", "Statements"], ["biz:invoices", "Invoices"], ["biz:mileage", "Mileage"], ["biz:taxes", "Taxes"], ["biz:setup", "Setup"], ["biz:fun", "Fun Facts"], ["ask", "Ask"]] },
 };
-const S = { growView: "suggest", rewards: [], rwEdit: null, rwCardEdit: null, rwView: "credits", rwOpen: new Set(), rwLog: null, space: "home", lastTab: { home: "month", biz: "biz:overview" }, chatBy: { home: [], biz: [] }, tab: "month", questions: [], me: null, accounts: [], txns: [], allTxns: [], bizTxns: [], balances: [], budgets: [], bills: [], plan: null, slots: [], sessions: [], sitesMeta: null, billing: [], meta: null, db: null, canWrite: true,
+const S = { growView: "suggest", rewards: [], rwEdit: null, rwCardEdit: null, rwView: "credits", rwOpen: new Set(), rwLog: null, space: "home", lastTab: { home: "month", biz: "biz:overview" }, chatBy: { home: [], biz: [] }, tab: "month", questions: [], me: null, accounts: [], txns: [], allTxns: [], bizTxns: [], balances: [], budgets: [], bills: [], plan: null, cashplan: null, subsSheet: null, slots: [], sessions: [], sitesMeta: null, billing: [], meta: null, db: null, canWrite: true,
   invoices: [], mileage: [], taxPayments: [], bizMeta: null, bizSub: "overview", bizSearch: "", bizTodo: false,
   ready: { accounts: false, txns: false }, sample: undefined, sampleTools: false, chat: [], draft: "", asking: null, whereMonth: null, search: "", catFilter: "", error: null };
 
@@ -730,6 +733,175 @@ function dueText(n) {
   if (n.days <= 3) return `<span class="s-warn">Due in ${n.days} day${n.days === 1 ? "" : "s"}</span>`;
   return `Due in ${n.days} days`;
 }
+/* ---------- cash this month ---------- */
+// Week-by-week cash for the rest of this month, household and Get In Tune checking/savings separately.
+// Starts from today's balances. Expected money in = last month's deposits on the same days (ticked off as they arrive);
+// money out = card payments on their due days, unpaid bills, Get In Tune's regular payments from last month (same days),
+// everyday debit spending from household checking (last month's pace), and items added or skipped by hand
+// (meta/cashplan: { items: [{id, date, name, amount (+ in / - out), side: "home"|"biz"}], skips: [item key] }).
+// Sub pay: Kristin's "Monthly Payments to Subcontractors" tab in the GIT Schedule sheet, read live through the viewer's own
+// Google Sheets connector (only works for someone whose Google account can open that sheet). A month's sub pay goes out
+// around the 13th of the next month; once she enters an amount it replaces last month's payment to that sub.
+const SUBS_SHEET = { server: "Google Sheets", tool: "get_values", input: { spreadsheetId: "1zATDjHTFfFIn-bf8wYToprd9wb9fqMX2xfHnmcMTFFY", range: "'Monthly Payments to Subcontractors'!A1:AA20" } };
+const CASH_CUSHION = 1000;
+const MON3 = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const dayKey = (m, d) => `${m}-${pad(Math.min(d, new Date(+m.slice(0, 4), +m.slice(5, 7), 0).getDate()))}`;
+const isCash = a => a.type === "checking" || a.type === "savings";
+const money2 = s => { const n = parseFloat(String(s ?? "").replace(/[$,\s]/g, "")); return isFinite(n) ? n : 0; };
+
+let subsWatch = null;
+async function startSubsSheet(ask) { // ask: called from a click, so the first-time consent prompt is expected
+  if (subsWatch) return;
+  const mcp = await window.claude?.use?.("mcp");
+  if (!mcp) { S.subsSheet = { state: "none" }; render(); return; }
+  if (!ask) { const st = await window.claude?.use?.("permissions").then(p => p?.state?.(`mcp:${SUBS_SHEET.server}`)).catch(() => "unavailable");
+    if (st !== "granted") { S.subsSheet = { state: "ask" }; render(); return; } }
+  S.subsSheet = { state: "loading" }; render();
+  subsWatch = mcp.watchTool(SUBS_SHEET.server, SUBS_SHEET.tool, SUBS_SHEET.input, ev => {
+    if (ev.type === "data") { const v = ev.result?.payload?.values; S.subsSheet = Array.isArray(v) ? { state: "ok", rows: v, at: ev.result.cache?.storedAt || Date.now() } : { state: "error", msg: "The sheet came back in a shape the page doesn't know." }; }
+    else { const c = ev.error?.code; S.subsSheet = { state: ["needs_reauth", "server_not_connected", "selection_required", "not_in_manifest", "blocked_by_policy", "not_granted", "capability_disabled"].includes(c) ? c : "error", msg: ev.error?.message || "" };
+      if (S.subsSheet.state !== "error") { try { subsWatch?.(); } catch (e) {} subsWatch = null; } }
+    render();
+  }, { refetchInterval: 30 * 60 * 1000 });
+}
+// Sub pay owed for last month's work, from Kristin's tab: [{ who, amount, paid: date|"x"|"" }]. null when unreadable.
+function subsOwed(rows, workMonth) {
+  if (!rows) return null;
+  const y = workMonth.slice(0, 4), mi = +workMonth.slice(5, 7) - 1;
+  const hi = rows.findIndex(r => String(r?.[0] || "").trim() === y);
+  if (hi < 0) return null;
+  const col = (rows[hi] || []).findIndex(c => String(c || "").trim().toLowerCase().slice(0, 3) === MON3[mi]);
+  if (col < 0) return null;
+  const out = [];
+  for (let i = hi + 1; i < rows.length; i++) {
+    const r = rows[i] || [], who = String(r[0] || "").trim();
+    if (!who || /^total/i.test(who) || /^\d{4}$/.test(who)) break;
+    const amt = money2(r[col]);
+    if (amt > 0) out.push({ who: who.replace(/\s*-\s*(venmo|zelle)\??\s*$/i, "").trim(), amount: amt, paid: String(r[col + 1] || "").trim() });
+  }
+  return out;
+}
+const firstToken = s => String(s).toLowerCase().split(/[^a-z]+/).filter(Boolean)[0] || "";
+
+function cashPlan() {
+  const lm = monthsBack(1)[0], monthEnd = dayKey(thisMonth, 31), plan = S.cashplan || {}, skips = new Set(plan.skips || []);
+  const acct = new Map(S.accounts.map(a => [a.id, a])), side = id => acct.get(id)?.business ? "biz" : "home";
+  const start = { home: 0, biz: 0 };
+  for (const a of S.accounts) if (isCash(a)) start[a.business ? "biz" : "home"] += +a.balance || 0;
+  const items = [];
+  const add = (it) => { if (!skips.has(it.key)) items.push(it); else items.push({ ...it, skipped: true }); };
+  const inMonth = m => t => t.date?.startsWith(m);
+  const cashTx = t => isCash(acct.get(t.accountId) || {});
+  // 1. money in: last month's deposits, same days; this month's arrivals from the same payer tick them off
+  const isIn = t => t.amount > 0 && (acct.get(t.accountId)?.business ? BIZ_INCOME.includes(t.category) : (t.category === "Income" && !FROM_GIT.test(`${t.payee || ""} ${t.description || ""}`)));
+  const repeat = (pick, kind, label) => {
+    const last = S.allTxns.filter(t => inMonth(lm)(t) && cashTx(t) && pick(t)).sort((a, b) => a.date < b.date ? -1 : 1);
+    const now = S.allTxns.filter(t => inMonth(thisMonth)(t) && cashTx(t) && pick(t));
+    const byKey = new Map();
+    for (const t of last) { const k = merchantKey(t) || "?"; (byKey.get(k) || byKey.set(k, []).get(k)).push(t); }
+    for (const [k, ts] of byKey) {
+      const arrived = now.filter(t => (merchantKey(t) || "?") === k).sort((a, b) => a.date < b.date ? -1 : 1);
+      ts.forEach((t, i) => {
+        const due = dayKey(thisMonth, +t.date.slice(8)), got = arrived[i];
+        const it = { key: `${kind}|${k}|${t.date.slice(8)}`, kind, side: side(t.accountId), name: label(t), amount: t.amount, date: due < todayKey ? todayKey : due, est: true };
+        if (got) items.push({ ...it, done: got.date, amount: got.amount }); else add(it);
+      });
+    }
+  };
+  repeat(isIn, "in", t => `${payeeOf(t)} (like last month, ${fmtDay(t.date)})`);
+  // 2. Get In Tune's regular payments from its checking, same days as last month (sub pay may be replaced below)
+  const subs = S.subsSheet?.state === "ok" ? subsOwed(S.subsSheet.rows, lm) : null;
+  const subTokens = new Set((subs || []).map(s => firstToken(s.who)).filter(t => t.length >= 3));
+  const isBizOut = t => t.amount < 0 && acct.get(t.accountId)?.business && bizKind(t) === "expense" && !(subTokens.size && t.category === "Contractors" && [...subTokens].some(tok => `${t.payee || ""} ${t.description || ""}`.toLowerCase().includes(tok)));
+  repeat(isBizOut, "bizout", t => `${payeeOf(t)} · ${t.category} (like last month, ${fmtDay(t.date)})`);
+  // 3. sub pay from Kristin's tab: the month before this one, paid around the 13th
+  const paidDays = []; for (const r of S.subsSheet?.rows || []) for (const c of r) { const m = String(c || "").match(/^(\d{1,2})[\/-](\d{1,2})$/); if (m) paidDays.push(+m[2]); }
+  const subDay = paidDays.length ? paidDays.sort((a, b) => a - b)[Math.floor(paidDays.length / 2)] : 13;
+  for (const s of subs || []) {
+    const paid = s.paid && s.paid !== "";
+    const it = { key: `sub|${firstToken(s.who)}|${lm}`, kind: "sub", side: "biz", name: `${s.who}: sub pay for ${monthName(lm, "short")} (Kristin's sheet)`, amount: -s.amount, date: (() => { const d = dayKey(thisMonth, subDay); return d < todayKey ? todayKey : d; })() };
+    if (paid) items.push({ ...it, done: s.paid }); else add(it);
+  }
+  // 4. card payments due this month
+  for (const a of S.accounts.filter(a => a.type === "credit" && a.dueDay)) {
+    const d = cardDue(a), dk = `${d.date.getFullYear()}-${pad(d.date.getMonth() + 1)}-${pad(d.date.getDate())}`;
+    if (!dk.startsWith(thisMonth)) continue;
+    const amt = a.payInFull ? Math.max(0, -(+a.balance || 0)) : Math.min(Math.max(0, -(+a.balance || 0)), +a.payment || 0);
+    const it = { key: `card|${a.id}|${thisMonth}`, kind: "card", side: side(a.id), name: `${a.name}${a.last4 ? " ·" + a.last4 : ""} payment${a.payInFull ? " (statement, paid in full)" : " (minimum)"}`, amount: -amt, date: dk };
+    if (d.paid) items.push({ ...it, done: d.paid.date, amount: -d.paid.amount }); else if (amt > 0) add(it);
+  }
+  // 5. bills not yet paid
+  for (const b of S.bills) {
+    if (!(+b.amount > 0)) continue;
+    const dk = dayKey(thisMonth, b.dueDay || 1), it = { key: `bill|${b.id}|${thisMonth}`, kind: "bill", side: "home", name: b.name, amount: -(+b.amount), date: dk < todayKey ? todayKey : dk };
+    if (b.paidMonth === thisMonth) items.push({ ...it, done: "paid" }); else add(it);
+  }
+  // 6. everyday spending from household checking: last month's pace, spread over the days left
+  const homeDebit = m => -S.txns.filter(t => inMonth(m)(t) && isCash(acct.get(t.accountId) || {}) && t.amount < 0 && isSpend(t)).reduce((s, t) => s + t.amount, 0);
+  const lastDebit = homeDebit(lm), soFar = homeDebit(thisMonth), daysLeft = daysBetween(todayKey, monthEnd) + 1;
+  const debitLeft = Math.max(0, lastDebit - soFar);
+  // 7. added by hand
+  for (const m of plan.items || []) if (m?.date?.startsWith(thisMonth)) items.push({ key: `manual|${m.id}`, kind: "manual", id: m.id, side: m.side === "biz" ? "biz" : "home", name: m.name, amount: +m.amount || 0, date: m.date < todayKey ? todayKey : m.date });
+  // weeks: today → Sunday, then Monday–Sunday, to the end of the month
+  const weeks = []; let ws = todayKey;
+  while (ws <= monthEnd) { const dow = new Date(ws + "T12:00").getDay(); let we = addDays(ws, dow === 0 ? 0 : 7 - dow); if (we > monthEnd) we = monthEnd; weeks.push({ from: ws, to: we }); ws = addDays(we, 1); }
+  let bal = { ...start };
+  const live = items.filter(i => !i.done && !i.skipped);
+  for (const w of weeks) {
+    const its = live.filter(i => i.date >= w.from && i.date <= w.to).sort((a, b) => a.date < b.date ? -1 : 1);
+    const days = daysBetween(w.from, w.to) + 1, debit = debitLeft * days / daysLeft;
+    const sum = s => its.filter(i => i.side === s).reduce((t, i) => t + i.amount, 0);
+    w.items = its; w.debit = debit;
+    w.inn = its.filter(i => i.amount > 0).reduce((t, i) => t + i.amount, 0);
+    w.out = -its.filter(i => i.amount < 0).reduce((t, i) => t + i.amount, 0) + debit;
+    w.startBal = { ...bal };
+    bal = { home: bal.home + sum("home") - debit, biz: bal.biz + sum("biz") };
+    w.endBal = { ...bal };
+  }
+  return { start, weeks, items, done: items.filter(i => i.done), skipped: items.filter(i => i.skipped), subs, subDay, lastDebit, soFar, end: bal };
+}
+function cashPanel() {
+  const c = cashPlan(), low = v => v < 0 ? "s-crit" : v < CASH_CUSHION ? "s-warn" : "";
+  const ss = S.subsSheet?.state, lm = monthsBack(1)[0];
+  const sheetNote = ss === "ok" ? (c.subs?.length ? `Kristin's sheet: ${monthName(lm, "short")} sub pay ${usd0.format(c.subs.reduce((t, s) => t + s.amount, 0))} so far (${plural(c.subs.length, "sub")}), expected around the ${ordinal(c.subDay)}.` : `Kristin's sheet: no ${monthName(lm, "short")} sub pay entered yet, so last month's payments are used.`)
+    : ss === "loading" ? "Reading Kristin's sheet…"
+    : ss === "ask" ? `<button class="btn" data-cash-subs>Read Kristin's sub pay sheet</button> <span class="meta">Uses your Google Sheets connection; until then, last month's sub payments are used.</span>`
+    : ss === "needs_reauth" ? "Reconnect Google Sheets in claude.ai Settings → Connectors to read Kristin's sheet."
+    : ss === "server_not_connected" ? "Add Google Sheets in claude.ai Settings → Connectors to read Kristin's sheet. Until then, last month's sub payments are used."
+    : ss === "not_in_manifest" ? "Google Sheets was turned off for this page, so last month's sub payments are used."
+    : ss === "none" ? "" : ss ? `Couldn't read Kristin's sheet${S.subsSheet?.msg ? ` (${esc(S.subsSheet.msg.slice(0, 120))})` : ""}. Last month's sub payments are used.` : `<button class="btn" data-cash-subs>Read Kristin's sub pay sheet</button>`;
+  const row = (i, w) => `<div class="cash-item ${i.skipped ? "skipped" : ""}"><span>${fmtDay(i.date)}</span><span>${esc(i.name)}${i.side === "biz" ? ` <span class="pill">Get In Tune</span>` : ""}</span><b class="num ${i.amount > 0 ? "pos" : ""}">${i.amount > 0 ? "+" : "−"}${usd0.format(Math.abs(i.amount))}</b>
+      ${S.canWrite ? (i.kind === "manual" ? `<button class="btn link" data-cash-del="${esc(i.id)}">Remove</button>` : i.skipped ? `<button class="btn link" data-cash-unskip="${esc(i.key)}">Bring back</button>` : !i.done ? `<button class="btn link" data-cash-skip="${esc(i.key)}" title="Not happening this month">Skip</button>` : "") : ""}</div>`;
+  return `<section class="panel">
+    <div class="panel-head"><h2>Cash this month</h2><p>Household and Get In Tune checking and savings, week by week · red under ${usd0.format(CASH_CUSHION)}</p></div>
+    <div class="scroll"><table><thead><tr><th>Week</th><th class="num">In</th><th class="num">Out</th><th class="num">Household ends</th><th class="num">Get In Tune ends</th></tr></thead><tbody>
+      <tr><td>Today</td><td></td><td></td><td class="num ${low(c.start.home)}">${usd0.format(c.start.home)}</td><td class="num ${low(c.start.biz)}">${usd0.format(c.start.biz)}</td></tr>
+      ${c.weeks.map((w, n) => `<tr><td><details class="cash-week" ${S.cashOpen?.has(n) ? "open" : ""}><summary data-cash-open="${n}">${fmtDay(w.from)}–${fmtDay(w.to)}</summary>
+        ${w.items.map(i => row(i, w)).join("")}${w.debit >= 1 ? `<div class="cash-item"><span></span><span>Everyday spending from household checking (last month's pace)</span><b class="num">−${usd0.format(w.debit)}</b></div>` : ""}
+        ${!w.items.length && w.debit < 1 ? `<p class="meta">Nothing expected.</p>` : ""}</details></td>
+        <td class="num pos">${w.inn ? "+" + usd0.format(w.inn) : "—"}</td><td class="num">${w.out ? "−" + usd0.format(w.out) : "—"}</td>
+        <td class="num ${low(w.endBal.home)}"><b>${usd0.format(w.endBal.home)}</b></td><td class="num ${low(w.endBal.biz)}"><b>${usd0.format(w.endBal.biz)}</b></td></tr>`).join("")}
+    </tbody></table></div>
+    ${c.done.length ? `<details class="cash-week"><summary>Already happened this month (${c.done.length})</summary>${c.done.map(i => `<div class="cash-item"><span>${/^\d{4}-/.test(i.done) ? fmtDay(i.done) : esc(i.done)}</span><span>✓ ${esc(i.name)}</span><b class="num ${i.amount > 0 ? "pos" : ""}">${i.amount > 0 ? "+" : "−"}${usd0.format(Math.abs(i.amount))}</b></div>`).join("")}</details>` : ""}
+    ${c.skipped.length ? `<details class="cash-week"><summary>Skipped this month (${c.skipped.length})</summary>${c.skipped.map(i => row(i)).join("")}</details>` : ""}
+    <p class="meta">${sheetNote}</p>
+    ${S.canWrite ? `<form class="add" id="cashForm">
+      <label>Date<input id="cashDate" type="date" required value="${todayKey}"></label>
+      <label>What<input id="cashName" required maxlength="60" placeholder="Dec 31 extra card payments"></label>
+      <label>Amount<input id="cashAmt" type="number" min="0" step="0.01" required placeholder="5950"></label>
+      <label>In or out<select id="cashDir"><option value="out">Money out</option><option value="in">Money in</option></select></label>
+      <label>Account<select id="cashSide"><option value="home">Household</option><option value="biz">Get In Tune</option></select></label>
+      <button class="btn primary" type="submit">Add</button></form>` : ""}
+    <p class="privacy">Expected deposits and Get In Tune's regular payments repeat last month's, on the same days, and tick off as they arrive. Card payments use each card's minimum (or the statement, for cards paid in full) on its due day; cards without a due day aren't included. Card spending itself isn't counted here, only the card payments. Skip anything that isn't happening this month, and add anything new (an extra card payment, a skipped rent).</p>
+  </section>`;
+}
+function cashSnapshot() { // for Ask
+  const c = cashPlan();
+  return [`Today: household cash ${usd0.format(c.start.home)}, Get In Tune cash ${usd0.format(c.start.biz)}.`,
+    ...c.weeks.map(w => `- ${w.from} to ${w.to}: in ${usd0.format(w.inn)}, out ${usd0.format(w.out)}; ends household ${usd0.format(w.endBal.home)}, Get In Tune ${usd0.format(w.endBal.biz)}. Items: ${w.items.map(i => `${i.date} ${i.name} ${i.amount > 0 ? "+" : "-"}${usd0.format(Math.abs(i.amount))}`).join("; ") || "none"}`)];
+}
+function saveCashplan(patch, msg) { write(db => S.cashplan ? db.doc("meta/cashplan").update(patch) : db.doc("meta/cashplan").set({ items: [], skips: [], ...patch }), msg); }
+
 function viewBills() {
   const items = S.bills.map(b => ({ b, n: nextDue(b), paid: b.paidMonth === thisMonth })).sort((a, b) => (a.paid - b.paid) || (a.n.date - b.n.date));
   const unpaid = items.filter(i => !i.paid), dueSoon = unpaid.filter(i => i.n.overdue || i.n.days <= 7);
@@ -741,6 +913,7 @@ function viewBills() {
     <div class="fig"><div class="label">Still to pay in ${monthName(thisMonth).split(" ")[0]}</div><div class="value">${usd0.format(unpaid.filter(i => i.n.date.getMonth() === today.getMonth()).reduce((a, i) => a + (+i.b.amount || 0), 0))}</div><div class="sub">${items.filter(i => i.paid).length} of ${items.length} paid</div></div>
     <div class="fig"><div class="label">Monthly bills</div><div class="value">${usd0.format(monthTotal)}</div><div class="sub">${S.bills.filter(b => b.autopay).length} on autopay</div></div>
   </div>
+  ${cashPanel()}
   <section class="panel">
     <div class="panel-head"><h2>Upcoming</h2><p>Check a bill off once it's paid. It resets next month.</p></div>
     ${items.length ? items.map(({ b, n, paid }) => `<div class="bill ${paid ? "paid" : ""}">
@@ -2189,6 +2362,7 @@ function financeSnapshot() {
   const nw = homeAccts().reduce((s, a) => s + (+a.balance || 0), 0);
   const series = netWorthSeries(), past = d => series.filter(p => p.d <= d).pop();
   lines.push(`Household net worth (business accounts excluded) now ${usd0.format(nw)}` + [90, 180].map(n => { const p = past(new Date(today - n * 864e5).toISOString().slice(0, 10)); return p ? `; ${n} days ago ${usd0.format(p.v)}` : ""; }).join(""));
+  const cs = cashSnapshot(); if (cs.length) lines.push("", "CASH THIS MONTH (expected, week by week: last month's deposits and business payments repeated on the same days, card payments on due days, bills, debit spending; plus items added or skipped by hand):", ...cs);
   const ss = SITES_TAB ? sitesSnapshot() : []; if (ss.length) lines.push("", "GET IN TUNE SITES & SUBS (weekly sessions, the current billing period, invoices to send and sub pay):", ...ss);
   const dp = planSnapshot(); if (dp.length) lines.push("", "DEBT PLAN (all cards and loans incl. business; minimums, 0% promo deadlines and the monthly plan typed in by the household):", ...dp);
   const rw = rewardsSnapshot(); if (rw.length) lines.push("", "CARD REWARDS (points balances typed in by the household; perks with credit left):", ...rw);
@@ -2668,6 +2842,11 @@ app.addEventListener("click", e => {
     write(async db => { const ref = await db.collection("invoices").add({ client: x.site.slice(0, 24), kind: "contract", serviceLine: line, amount: Math.round(x.amount * 100) / 100, issued: todayKey, due: addDays(todayKey, 30),
         note: `${+x.hours.toFixed(2)} hrs, ${fmtDay(n.per.from)}–${fmtDay(n.per.to)}`.slice(0, 80), paidDate: null });
       await db.doc(`billing/${key}`).set({ site: x.site, from: n.per.from, to: n.per.to, invoiceId: ref?.id || null, amount: x.amount, hours: x.hours }); }, `Invoice for ${x.site} added`); return; }
+  if (e.target.closest("[data-cash-subs]")) { startSubsSheet(true); return; }
+  const co = e.target.closest("[data-cash-open]"); if (co) { S.cashOpen ||= new Set(); const n = +co.dataset.cashOpen; if (S.cashOpen.has(n)) S.cashOpen.delete(n); else S.cashOpen.add(n); }
+  const csk = e.target.closest("[data-cash-skip]"); if (csk) { saveCashplan({ skips: [...new Set([...(S.cashplan?.skips || []), csk.dataset.cashSkip])] }, "Skipped this month"); return; }
+  const cus = e.target.closest("[data-cash-unskip]"); if (cus) { saveCashplan({ skips: (S.cashplan?.skips || []).filter(k => k !== cus.dataset.cashUnskip) }, "Brought back"); return; }
+  const cdl = e.target.closest("[data-cash-del]"); if (cdl) { saveCashplan({ items: (S.cashplan?.items || []).filter(i => i.id !== cdl.dataset.cashDel) }, "Removed"); return; }
   const sd = e.target.closest("[data-stmt-dl]"); if (sd) { sd.disabled = true; stmtDownload(sd.dataset.stmtDl).finally(() => { sd.disabled = false; }); return; }
   const po = e.target.closest("[data-plan-open]"); if (po) { S.planOpen ||= new Set(); const id = po.dataset.planOpen; if (S.planOpen.has(id)) S.planOpen.delete(id); else S.planOpen.add(id); }
   const pb = e.target.closest("[data-plan-basis]"); if (pb) { const basis = pb.dataset.planBasis; write(db => S.plan ? db.doc("meta/plan").update({ basis }) : db.doc("meta/plan").set({ income: [], spending: [], basis }), basis === "real" ? "Using real spending" : "Using your planned amounts"); return; }
@@ -2779,6 +2958,12 @@ function writeBiz(patch, msg) {
 }
 app.addEventListener("submit", e => {
   const f = e.target;
+  if (f.id === "cashForm") {
+    e.preventDefault();
+    const v = id => f.querySelector("#" + id).value, amt = Math.abs(parseFloat(v("cashAmt")) || 0), name = v("cashName").trim().slice(0, 60);
+    if (name && amt && v("cashDate")) saveCashplan({ items: [...(S.cashplan?.items || []), { id: Math.random().toString(36).slice(2, 9), date: v("cashDate"), name, amount: v("cashDir") === "in" ? amt : -amt, side: v("cashSide") }] }, `${name} added`);
+    f.reset(); return;
+  }
   if (f.id === "slotForm") {
     e.preventDefault();
     const v = id => f.querySelector("#" + id).value, slot = { site: v("slotSite").trim().slice(0, 40), who: v("slotWho").trim().slice(0, 40), day: +v("slotDay"), hours: Math.max(0, parseFloat(v("slotHours")) || 0),
@@ -2911,6 +3096,8 @@ async function start() {
   db.collection("budgets").onSnapshot(s => { S.budgets = docs(s); render(); }, fail);
   db.collection("bills").onSnapshot(s => { S.bills = docs(s); render(); }, fail);
   db.doc("meta/plan").onSnapshot(s => { S.plan = s.exists ? s.data() : null; render(); }, () => {});
+  db.doc("meta/cashplan").onSnapshot(s => { S.cashplan = s.exists ? s.data() : null; render(); }, () => {});
+  startSubsSheet(false);
   db.collection("slots").onSnapshot(s => { S.slots = docs(s); render(); }, () => {});
   db.collection("sessions").where("date", ">=", `${lastMonths(4)[0]}-01`).onSnapshot(s => { S.sessions = docs(s); render(); }, () => {});
   db.doc("meta/sites").onSnapshot(s => { S.sitesMeta = s.exists ? s.data() : null; render(); }, () => {});
