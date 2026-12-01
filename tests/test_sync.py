@@ -182,6 +182,7 @@ class PriorityMerchantTest(unittest.TestCase):
         from sync.categorize import BUSINESS_RULES
         biz = load_rules(BUSINESS_RULES)
         self.assertEqual(categorize("HUNTINGTON NATL BK LOAN PMT", -450, biz), "Vehicle Expenses")
+        self.assertEqual(categorize("GROW THERAPY INC PAYMENT", 1500, biz), "LMFT Sessions")
         self.assertEqual(categorize("BILT PAYMENT", -4000, biz), "Rent & Space")
         self.assertEqual(categorize("DRYDEN PARKING", -150, biz), "Rent & Space")
 
