@@ -14,7 +14,7 @@ OWNER_CONTRIBUTION = "Owner Contribution"
 BUSINESS_CATEGORIES = (
     "Contract Income", "Private Pay", "Groups & Workshops", "Training & Supervision", "Program Sales", "Other Income",
     "Instruments & Equipment", "Music & Licensing", "Therapy Supplies", "Continuing Education", "Certification & Licensing",
-    "Memberships", "Liability Insurance", "Software & Apps", "Marketing & Website", "Rent & Space", "Contractors",
+    "Memberships", "Liability Insurance", "Health Insurance", "Software & Apps", "Marketing & Website", "Rent & Space", "Contractors",
     "Phone & Internet", "Travel & Meals", "Bank & Payment Fees", "Office Supplies", "Business Coaching",
     "Legal & Accounting", "Interest Expense", "Vehicle Expenses", "Other Expense",
     OWNER_DRAW, OWNER_CONTRIBUTION, "Tax Payment", TRANSFER, UNCATEGORIZED,
