@@ -815,8 +815,12 @@ function debtPlan() {
   const useFam = planBasis() === "real" && !!fam, useReal = !useFam && planBasis() === "real" && rs.has && planLines("spending").length > 0;
   const setAside = planLines("spending").filter(onTop).reduce((t, l) => t + (+l.amount || 0), 0);
   const inc = useFam ? fam.inc : lineSum("income"), out = useFam ? fam.spend + fam.taxAside + setAside : useReal ? rs.total : planned;
+  // Real family numbers: "spent" already includes what went on cards, so card payments aren't taken off again.
+  // What's left (paydown) is how much the debt goes down in a month (negative: the cards grew). The minimums come out of it,
+  // and anything above them is the extra that goes to the highest rate.
+  const paydown = useFam ? inc - out : null;
   const all = debtAccts().map(debtInfo), list = all.filter(d => !d.a.payInFull && d.bal > 0), payInFull = all.filter(d => d.a.payInFull);
-  const mins = list.reduce((t, d) => t + d.min, 0), avail = inc - out - mins;
+  const mins = list.reduce((t, d) => t + d.min, 0), avail = useFam ? paydown - mins : inc - out - mins;
   let extra = Math.max(0, avail);
   const extraBy = new Map(), toInt = new Map(), why = new Map();
   const give = (d, amt, reason, intPart) => { if (amt < 0.5) return 0; amt = Math.round(amt * 100) / 100;
@@ -834,7 +838,7 @@ function debtPlan() {
     const leftAtEnd = d.live ? Math.max(0, d.promoBal - promoPaid * d.months) : 0;
     return { ...d, extra: x, pay, why: why.get(d) || "", promoPaid, short: d.live ? Math.max(0, d.need - promoPaid) : 0, leftAtEnd }; })
     .sort((x, y) => y.extra - x.extra || y.rate - x.rate || y.bal - x.bal);
-  return { inc, out, mins, avail, rows, payInFull, left: extra, owed: list.reduce((t, d) => t + d.bal, 0), rs, planned, useReal: useReal || useFam, useFam, fam, setAside, availPlan: lineSum("income") - planned - mins };
+  return { inc, out, mins, avail, rows, payInFull, left: extra, owed: list.reduce((t, d) => t + d.bal, 0), rs, planned, useReal: useReal || useFam, useFam, fam, setAside, availPlan: lineSum("income") - planned - mins, paydown };
 }
 const lastMonthLeft = () => { const m = monthsBack(1)[0]; return m ? { m, inc: incomeFor(m), out: total(spendByCat(m)) } : null; };
 // Family left over: household and Get In Tune together, for one month. Moves between their own accounts are left out:
@@ -924,15 +928,15 @@ function viewPlan() {
   return `
   ${alerts.length ? `<div class="notice crit"><b>${alerts.join(". ")}.</b> That balance may be charging interest now. Check the card's app or statement, then update it under Debts below.</div>` : ""}
   <div class="figures">
-    <div class="fig"><div class="label">Extra for debt / month</div><div class="value ${p.avail < 0 ? "s-crit" : ""}">${hasPlan || p.useFam ? usd0.format(p.avail) : "—"}</div><div class="sub">${p.useFam ? `${usd0.format(p.inc)} in − ${usd0.format(p.fam.spend)} spent − ${usd0.format(p.fam.taxAside)} set aside for taxes${p.setAside ? ` − ${usd0.format(p.setAside)} savings` : ""} − ${usd0.format(p.mins)} card payments. Real family numbers, ${p.fam.months.length > 1 ? `average of ${p.fam.months.map(m => monthName(m, "short")).join(", ")}` : monthName(p.fam.months[0], "short")}${Math.abs(p.availPlan - p.avail) >= 1 && hasPlan ? ` · your typed plan said ${usd0.format(p.availPlan)}` : ""}`
-      : hasPlan ? `${usd0.format(p.inc)} in − ${usd0.format(p.out)} ${p.useReal ? "real spending" : "planned spending"} − ${usd0.format(p.mins)} minimums${p.useReal && Math.abs(p.availPlan - p.avail) >= 1 ? ` · your plan said ${usd0.format(p.availPlan)}` : ""}` : "Fill in your monthly plan below"}</div></div>
+    ${p.useFam ? `<div class="fig"><div class="label">Debt paid down / month</div><div class="value ${p.paydown < 0 ? "s-crit" : "s-good"}">${p.paydown < 0 ? "−" : ""}${usd0.format(Math.abs(p.paydown))}</div><div class="sub">${p.paydown < 0 ? "The cards grew by about this much a month. " : ""}${usd0.format(p.inc)} in − ${usd0.format(p.fam.spend)} spent (incl. what went on cards) − ${usd0.format(p.fam.taxAside)} set aside for taxes${p.setAside ? ` − ${usd0.format(p.setAside)} savings` : ""}. Real family numbers, ${p.fam.months.length > 1 ? `average of ${p.fam.months.map(m => monthName(m, "short")).join(", ")}` : monthName(p.fam.months[0], "short")}. Card minimums ${usd0.format(p.mins)} come out of this${p.avail > 0 ? `, leaving ${usd0.format(p.avail)} extra` : ""}.</div></div>` : `<div class="fig"><div class="label">Extra for debt / month</div><div class="value ${p.avail < 0 ? "s-crit" : ""}">${hasPlan ? usd0.format(p.avail) : "—"}</div><div class="sub">${p.useFam ? `${usd0.format(p.inc)} in − ${usd0.format(p.fam.spend)} spent − ${usd0.format(p.fam.taxAside)} set aside for taxes${p.setAside ? ` − ${usd0.format(p.setAside)} savings` : ""} − ${usd0.format(p.mins)} card payments. Real family numbers, ${p.fam.months.length > 1 ? `average of ${p.fam.months.map(m => monthName(m, "short")).join(", ")}` : monthName(p.fam.months[0], "short")}${Math.abs(p.availPlan - p.avail) >= 1 && hasPlan ? ` · your typed plan said ${usd0.format(p.availPlan)}` : ""}`
+      : hasPlan ? `${usd0.format(p.inc)} in − ${usd0.format(p.out)} ${p.useReal ? "real spending" : "planned spending"} − ${usd0.format(p.mins)} minimums${p.useReal && Math.abs(p.availPlan - p.avail) >= 1 ? ` · your plan said ${usd0.format(p.availPlan)}` : ""}` : "Fill in your monthly plan below"}</div></div>`}
     <div class="fig"><div class="label">Total owed</div><div class="value">${usd0.format(p.owed)}</div><div class="sub">${plural(p.rows.length, "debt")}${charging.length ? ` · ${usd0.format(charging.reduce((t, r) => t + r.interestBal, 0))} charging interest` : ""}</div></div>
     <div class="fig"><div class="label">On 0% promos</div><div class="value">${usd0.format(promoTotal)}</div><div class="sub">${promos.length ? `Next ends ${fmtDay(promos[0].a.promoEnd)}` : "None entered"}</div></div>
     ${(() => { const f = lm && familyFor(lm.m); return f && (f.inc || f.out) ? `<div class="fig"><div class="label">Family left over last month</div><div class="value ${f.left < 0 ? "s-crit" : ""}">${usd0.format(f.left)}</div><div class="sub">${monthName(f.m, "short")}: ${usd0.format(f.inc)} in − ${usd0.format(f.out)} out, household and Get In Tune together (incl. ${usd0.format(f.bizIncome)} into Get In Tune)${f.todoN ? ` · ${plural(f.todoN, "business transaction")} still need a category` : ""}</div></div>` : ""; })()}
     <div class="fig"><div class="label">Left over last month</div><div class="value ${lm && lm.inc - lm.out < 0 ? "s-crit" : ""}">${lm && (lm.inc || lm.out) ? usd0.format(lm.inc - lm.out) : "—"}</div><div class="sub">${lm ? `${monthName(lm.m, "short")}, from the household accounts` : ""}</div></div>
   </div>
   <section class="panel">
-    <div class="panel-head"><h2>Pay this month</h2><p>${!hasPlan ? "Minimums only until the monthly plan is filled in" : p.avail < 0 ? `<span class="s-crit">The plan is ${usd0.format(-p.avail)} short of the minimums</span>` : "Minimums first, then extra to the highest rate, then to the nearest 0% deadline"}</p></div>
+    <div class="panel-head"><h2>Pay this month</h2><p>${p.useFam ? (p.avail > 0 ? "Minimums first, then the extra to the highest rate, then to the nearest 0% deadline" : p.paydown < 0 ? `<span class="s-crit">Pay the minimums. Spending is running ahead of income, so the cards are still growing: cutting spending is what frees up extra.</span>` : "Pay the minimums. After spending, there's nothing extra yet this month.") : !hasPlan ? "Minimums only until the monthly plan is filled in" : p.avail < 0 ? `<span class="s-crit">The plan is ${usd0.format(-p.avail)} short of the minimums</span>` : "Minimums first, then extra to the highest rate, then to the nearest 0% deadline"}</p></div>
     ${missing ? `<div class="notice">${plural(missing, "debt")} ${missing === 1 ? "has" : "have"} no minimum payment yet. Add them under Debts below so the plan counts them.</div>` : ""}
     ${table}
     ${p.left >= 1 ? `<p class="privacy">${usd0.format(p.left)} more than every balance needs this month.</p>` : ""}
@@ -945,7 +949,7 @@ function viewPlan() {
     <section class="panel">
       <div class="panel-head"><h2>Monthly plan</h2><p>What you expect each month. Change it any time.</p></div>
       <h3>Money in · ${usd0.format(lineSum("income"))}${p.useFam ? ` typed · ${usd0.format(p.inc)} real (household + Get In Tune, before taxes)` : ""}</h3>${planLineRows("income")}
-      ${p.useFam ? `<p class="privacy">Extra for debt is using your <b>real family numbers</b>: what came into and went out of the household and Get In Tune accounts. The lines below are your typed plan, shown against the household's real spending. A line the bank numbers don't include (like savings moved to Pershing, or car insurance paid twice a year) needs <b>Add on top</b> ticked.</p>` : ""}
+      ${p.useFam ? `<p class="privacy">Debt paid down is using your <b>real family numbers</b>: what came into and went out of the household and Get In Tune accounts. The lines below are your typed plan, shown against the household's real spending. A line the bank numbers don't include (like savings moved to Pershing, or car insurance paid twice a year) needs <b>Add on top</b> ticked.</p>` : ""}
       <h3>Spending · ${usd0.format(p.planned)} planned${p.rs.has ? ` · ${usd0.format(p.rs.total)} real` : ""}</h3>
       ${p.rs.has && (planLines("spending").length || p.fam) ? `<div class="seg rw-seg" role="group" aria-label="Spending used for the plan">${[["real", p.fam ? "Use real family numbers" : "Use real spending"], ["plan", "Use my typed plan"]].map(([k, l]) => `<button aria-pressed="${planBasis() === k}" data-plan-basis="${k}" ${S.canWrite ? "" : "disabled"}>${l}</button>`).join("")}</div>` : ""}
       ${spendLineRows(p.rs)}
@@ -967,7 +971,7 @@ function viewPlan() {
 function planSnapshot() { // for Ask
   const p = debtPlan(), lines = [];
   if (planLines("income").length || planLines("spending").length) {
-    if (p.useFam) lines.push(`Extra for debt uses REAL FAMILY NUMBERS (household + Get In Tune accounts, average of ${p.fam.months.join(", ")}): ${usd0.format(p.inc)} in − ${usd0.format(p.fam.spend)} spent − ${usd0.format(p.fam.taxAside)} estimated tax set-aside − ${usd0.format(p.setAside)} savings added on top − ${usd0.format(p.mins)} card payments = ${usd0.format(p.avail)}/month. Her typed plan (${usd0.format(lineSum("income"))} in after taxes) would give ${usd0.format(p.availPlan)}.`);
+    if (p.useFam) lines.push(`DEBT PAID DOWN PER MONTH, from REAL FAMILY NUMBERS (household + Get In Tune accounts, average of ${p.fam.months.join(", ")}): ${usd0.format(p.inc)} in − ${usd0.format(p.fam.spend)} spent (this already includes what was charged to cards, so card payments are NOT subtracted again) − ${usd0.format(p.fam.taxAside)} estimated tax set-aside − ${usd0.format(p.setAside)} savings added on top = ${usd0.format(p.paydown)}/month (negative means the cards grew). Card minimums total ${usd0.format(p.mins)} and come out of this; extra above the minimums: ${usd0.format(Math.max(0, p.avail))}.`);
     else lines.push(`Monthly plan: ${usd0.format(p.inc)} in (after taxes) − ${usd0.format(p.out)} ${p.useReal ? "REAL spending (synced average + typed lines not matched to categories)" : "planned spending"} − ${usd0.format(p.mins)} debt minimums = ${usd0.format(p.avail)} extra for debt.${p.useReal ? ` With the planned spending (${usd0.format(p.planned)}) it would be ${usd0.format(p.availPlan)}.` : ""}`);
     for (const l of planLines("income")) lines.push(`- in: ${l.name} ${usd0.format(+l.amount || 0)}/mo`);
     for (const x of p.rs.lines) lines.push(`- out: ${x.l.name} planned ${usd0.format(+x.l.amount || 0)}/mo${x.cats.length ? `; matched to ${x.cats.join(" + ")}${p.rs.has ? `: real ${usd0.format(x.avg)}/mo, ${usd0.format(x.now)} so far this month` : ""}` : "; not matched to bank categories (counts as typed)"}`);
