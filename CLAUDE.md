@@ -31,7 +31,7 @@ Household and business budget tracker for the Patterson family. Several Claude s
 - `budgets`, `bills`, `rules`: edited on the page. A `rules` doc with `scope: "business"` is a business merchant rule. Picking a business category also moves her other not-yet-picked charges from the same merchant.
 - `invoices`, `mileage`, `taxPayments`, `meta/business`: Business tab.
 - `slots`, `sessions`, `meta/sites`, `billing`: Sites & subs (see below).
-- `meta/cashplan`: Cash this month, `{ items: [{id, date, name, amount (+ in / − out), side: "home"|"biz"}], skips: [item key] }`.
+- `meta/cashplan`: Cash this month, `{ items: [{id, date, name, amount (+ in / − out), side: "home"|"biz"}], skips: [item key], overrides: {item key: {amount (positive), date}} }`. Every line has **Change** (amount and date, inline): an added item is edited in place; an expected one gets an override (marked "changed", with "Back to the estimate").
 - `meta/plan`: Debt Plan's monthly plan, `{ income: [{id, name, amount}], spending: [...] }`, monthly amounts after taxes.
 - `questions`: the Ask answer queue (see `ASK_QUEUE.md`).
 - `rewards`: card perks and points, edited on the Rewards tab.

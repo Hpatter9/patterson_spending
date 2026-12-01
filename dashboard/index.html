@@ -306,6 +306,11 @@ small.pct { color: var(--muted); }
 .cash-week summary { cursor: pointer; }
 .cash-item { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto auto; gap: 4px 10px; align-items: baseline; padding: 4px 0; font-size: .88rem; border-top: 1px dashed var(--line); }
 .cash-item.skipped { opacity: .55; text-decoration: line-through; }
+.cash-item { grid-template-columns: 64px minmax(0, 1fr) auto auto !important; }
+.cash-acts { display: inline-flex; gap: 2px; }
+.cash-edit { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: end; padding: 8px 0 10px 74px; font-size: .85rem; }
+.cash-edit label { display: grid; gap: 3px; }
+.cash-edit input { max-width: 150px; }
 .sess-row { gap: 6px 8px; }
 .sess { display: inline-flex; gap: 5px; align-items: center; padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; font-size: .82rem; }
 .sess.on { background: var(--accent-soft); border-color: transparent; color: var(--ink); }
@@ -789,7 +794,12 @@ function cashPlan() {
   const start = { home: 0, biz: 0 };
   for (const a of S.accounts) if (isCash(a)) start[a.business ? "biz" : "home"] += +a.balance || 0;
   const items = [];
-  const add = (it) => { if (!skips.has(it.key)) items.push(it); else items.push({ ...it, skipped: true }); };
+  const ovr = plan.overrides || {};
+  const add = (it) => {
+    const o = ovr[it.key];
+    if (o) it = { ...it, changed: true, amount: o.amount != null ? Math.sign(it.amount || -1) * Math.abs(+o.amount) : it.amount, date: o.date ? (o.date < todayKey ? todayKey : o.date) : it.date };
+    if (!skips.has(it.key)) items.push(it); else items.push({ ...it, skipped: true });
+  };
   const inMonth = m => t => t.date?.startsWith(m);
   const cashTx = t => isCash(acct.get(t.accountId) || {});
   // 1. money in: last month's deposits, same days; this month's arrivals from the same payer tick them off
@@ -870,8 +880,12 @@ function cashPanel() {
     : ss === "server_not_connected" ? "Add Google Sheets in claude.ai Settings → Connectors to read Kristin's sheet. Until then, last month's sub payments are used."
     : ss === "not_in_manifest" ? "Google Sheets was turned off for this page, so last month's sub payments are used."
     : ss === "none" ? `Kristin's sheet can't be read in this view of the page. Reload the page; if this line stays, open the dashboard at claude.ai in a web browser (Chrome or Safari) and try again. Until then, last month's sub payments are used.` : ss ? `Couldn't read Kristin's sheet${S.subsSheet?.msg ? ` (${esc(S.subsSheet.msg.slice(0, 120))})` : ""}. Last month's sub payments are used.` : `<button class="btn" data-cash-subs>Read Kristin's sub pay sheet</button>`;
-  const row = (i, w) => `<div class="cash-item ${i.skipped ? "skipped" : ""}"><span>${fmtDay(i.date)}</span><span>${esc(i.name)}${i.side === "biz" ? ` <span class="pill">Get In Tune</span>` : ""}</span><b class="num ${i.amount > 0 ? "pos" : ""}">${i.amount > 0 ? "+" : "−"}${usd0.format(Math.abs(i.amount))}</b>
-      ${S.canWrite ? (i.kind === "manual" ? `<button class="btn link" data-cash-del="${esc(i.id)}">Remove</button>` : i.skipped ? `<button class="btn link" data-cash-unskip="${esc(i.key)}">Bring back</button>` : !i.done ? `<button class="btn link" data-cash-skip="${esc(i.key)}" title="Not happening this month">Skip</button>` : "") : ""}</div>`;
+  const editing = i => S.cashEdit === i.key;
+  const editRow = i => `<div class="cash-edit"><label>Amount $<input type="number" min="0" step="0.01" inputmode="decimal" id="ce-a-${slug(i.key)}" data-cash-amt="${esc(i.key)}" value="${Math.abs(i.amount).toFixed(2)}"></label>
+      <label>Date<input type="date" id="ce-d-${slug(i.key)}" data-cash-date="${esc(i.key)}" value="${i.date}"></label>
+      ${i.changed ? `<button class="btn link" data-cash-reset="${esc(i.key)}">Back to the estimate</button>` : ""}<button class="btn" data-cash-editdone>Done</button></div>`;
+  const row = (i, w) => `<div class="cash-item ${i.skipped ? "skipped" : ""}"><span>${fmtDay(i.date)}</span><span>${esc(i.name)}${i.side === "biz" ? ` <span class="pill">Get In Tune</span>` : ""}${i.changed ? ` <span class="pill">changed</span>` : ""}</span><b class="num ${i.amount > 0 ? "pos" : ""}">${i.amount > 0 ? "+" : "−"}${usd0.format(Math.abs(i.amount))}</b>
+      <span class="cash-acts">${S.canWrite ? (i.skipped ? `<button class="btn link" data-cash-unskip="${esc(i.key)}">Bring back</button>` : i.done ? "" : `<button class="btn link" style="color:var(--accent)" data-cash-edit="${esc(i.key)}">Change</button>${i.kind === "manual" ? `<button class="btn link" data-cash-del="${esc(i.id)}">Remove</button>` : `<button class="btn link" data-cash-skip="${esc(i.key)}" title="Not happening this month">Skip</button>`}`) : ""}</span></div>${editing(i) ? editRow(i) : ""}`;
   return `<section class="panel">
     <div class="panel-head"><h2>Cash this month</h2><p>Household and Get In Tune checking and savings, week by week · red under ${usd0.format(CASH_CUSHION)}</p></div>
     <div class="scroll"><table><thead><tr><th>Week</th><th class="num">In</th><th class="num">Out</th><th class="num">Household ends</th><th class="num">Get In Tune ends</th></tr></thead><tbody>
@@ -900,7 +914,7 @@ function cashSnapshot() { // for Ask
   return [`Today: household cash ${usd0.format(c.start.home)}, Get In Tune cash ${usd0.format(c.start.biz)}.`,
     ...c.weeks.map(w => `- ${w.from} to ${w.to}: in ${usd0.format(w.inn)}, out ${usd0.format(w.out)}; ends household ${usd0.format(w.endBal.home)}, Get In Tune ${usd0.format(w.endBal.biz)}. Items: ${w.items.map(i => `${i.date} ${i.name} ${i.amount > 0 ? "+" : "-"}${usd0.format(Math.abs(i.amount))}`).join("; ") || "none"}`)];
 }
-function saveCashplan(patch, msg) { write(db => S.cashplan ? db.doc("meta/cashplan").update(patch) : db.doc("meta/cashplan").set({ items: [], skips: [], ...patch }), msg); }
+function saveCashplan(patch, msg) { write(db => S.cashplan ? db.doc("meta/cashplan").update(patch) : db.doc("meta/cashplan").set({ items: [], skips: [], overrides: {}, ...patch }), msg); }
 
 function viewBills() {
   const items = S.bills.map(b => ({ b, n: nextDue(b), paid: b.paidMonth === thisMonth })).sort((a, b) => (a.paid - b.paid) || (a.n.date - b.n.date));
@@ -2844,6 +2858,9 @@ app.addEventListener("click", e => {
       await db.doc(`billing/${key}`).set({ site: x.site, from: n.per.from, to: n.per.to, invoiceId: ref?.id || null, amount: x.amount, hours: x.hours }); }, `Invoice for ${x.site} added`); return; }
   if (e.target.closest("[data-cash-subs]")) { startSubsSheet(true); return; }
   const co = e.target.closest("[data-cash-open]"); if (co) { S.cashOpen ||= new Set(); const n = +co.dataset.cashOpen; if (S.cashOpen.has(n)) S.cashOpen.delete(n); else S.cashOpen.add(n); }
+  const ced = e.target.closest("[data-cash-edit]"); if (ced) { S.cashEdit = S.cashEdit === ced.dataset.cashEdit ? null : ced.dataset.cashEdit; render(true); document.getElementById(`ce-a-${slug(S.cashEdit || "")}`)?.focus(); return; }
+  if (e.target.closest("[data-cash-editdone]")) { S.cashEdit = null; render(true); return; }
+  const crs = e.target.closest("[data-cash-reset]"); if (crs) { const o = { ...(S.cashplan?.overrides || {}) }; delete o[crs.dataset.cashReset]; S.cashEdit = null; saveCashplan({ overrides: o }, "Back to the estimate"); return; }
   const csk = e.target.closest("[data-cash-skip]"); if (csk) { saveCashplan({ skips: [...new Set([...(S.cashplan?.skips || []), csk.dataset.cashSkip])] }, "Skipped this month"); return; }
   const cus = e.target.closest("[data-cash-unskip]"); if (cus) { saveCashplan({ skips: (S.cashplan?.skips || []).filter(k => k !== cus.dataset.cashUnskip) }, "Brought back"); return; }
   const cdl = e.target.closest("[data-cash-del]"); if (cdl) { saveCashplan({ items: (S.cashplan?.items || []).filter(i => i.id !== cdl.dataset.cashDel) }, "Removed"); return; }
@@ -2896,6 +2913,15 @@ app.addEventListener("change", e => {
       await db.doc(`transactions/${t.dataset.txn}`).update({ category: cat, categoryLocked: true });
       if (learn) await db.doc(`rules/${slug(key)}`).set({ merchant: key, category: cat });
     }, learn ? `Saved. Future “${key}” charges go to ${cat}.` : "Category saved");
+  }
+  if (t.dataset.cashAmt !== undefined || t.dataset.cashDate !== undefined) {
+    const key = t.dataset.cashAmt ?? t.dataset.cashDate, isAmt = t.dataset.cashAmt !== undefined;
+    const v = isAmt ? Math.abs(parseFloat(t.value) || 0) : t.value;
+    if (!isAmt && !/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
+    if (key.startsWith("manual|")) { const id = key.slice(7);
+      saveCashplan({ items: (S.cashplan?.items || []).map(i => i.id !== id ? i : isAmt ? { ...i, amount: Math.sign(+i.amount || -1) * v } : { ...i, date: v }) }, "Changed"); return; }
+    const o = { ...(S.cashplan?.overrides || {}) }; o[key] = { ...(o[key] || {}), [isAmt ? "amount" : "date"]: v };
+    saveCashplan({ overrides: o }, "Changed"); return;
   }
   if (t.dataset.planOntop) {
     const id = t.dataset.planOntop;
