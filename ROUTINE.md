@@ -17,16 +17,15 @@ Sync the Patterson Spending dashboard at https://claude.ai/artifact/8Aq4chNUNzxC
    - `transactions` (query `where date >= <earliest date in out/sync.json>`, limit 1000)
    - `balances` (query `where date == <today>`)
    - `meta`
+   - `budgets`
    Note each listed doc's `version`.
 6. Run `python -m sync.plan_writes --existing out/existing --business-accounts out/business_accounts.json`. Apply every `out/batches/new*.json` file with ArtifactData `batch`, passing the file's entries as `writes`.
 7. For each id in `out/pinned.json`, write `{"<collection>/<doc_id>": <version from step 5>}` into `out/versions.json`. Then run `python -m sync.plan_writes --existing out/existing --business-accounts out/business_accounts.json --versions out/versions.json` and apply `out/batches/pinned*.json` the same way. If a batch is refused because a version changed, re-read that doc and redo steps 5–7 once.
-8. Read `budgets`, `bills`, `invoices`, `taxPayments` and `meta/business`. Send a push notification only in these cases:
+8. Run `python -m sync.guardrails --existing out/existing` (after step 4's categories are in `out/sync.json`). It writes `out/alerts.json`: `push` is the guardrail text for today (budgets crossing 75% or 100%, big charges, new subscriptions, new charges on cards that carry a balance, cards due in 3 days, pay that landed and what to move to taxes or savings, Friday's card payoff, the 1st's report card, the 15th's business income check), or "" when there's nothing. It prints only a count; don't print the file in chat.
+9. Read `bills`, `invoices`, `taxPayments` and `meta/business`. Add a line for each of these cases:
    - a bill is due within 3 days and its `paidMonth` isn't the current month
-   - a household credit card (`type: "credit"`, not `business`) with a `dueDay` is due within 3 days, it owes money, and no payment (a positive amount described like PAYMENT, AUTOPAY or THANK YOU) has posted on it in the 28 days before that due date
-   - a category is over budget this month
    - a business invoice with no `paidDate` is 30 or more days past its `due` date (or `issued` + 30 days when `due` is empty). Use the client code, never more.
    - a quarterly estimated tax payment is due within 7 days (Apr 15, Jun 15, Sep 15, Jan 15) and no `taxPayments` doc or business `Tax Payment` transaction for that quarter exists this year
    - `out/sync.json` lists SimpleFIN errors, such as a bank that needs to be reconnected
    - a bank has stopped updating: every account from one institution in `out/sync.json` has a `balanceDate` 2 or more days old. Name the bank and say to reconnect it in SimpleFIN Bridge. Send this at most once per bank per day.
-
-   Otherwise stay silent.
+10. If step 9 added lines or `push` in `out/alerts.json` isn't empty, send ONE push notification: step 9's lines first, then `push`, keeping it under about 1,000 characters (end with "More on the Our Plan tab" if you cut lines). Otherwise stay silent. Never repeat the notification's amounts in chat.
