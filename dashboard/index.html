@@ -346,7 +346,7 @@ const CATEGORIES = ["Rent","Car Payment","Life Insurance","Groceries","Dining","
 const NOT_SPENDING = new Set(["Income","Transfer"]);
 // txns = household only; allTxns = every account (last 7 months); bizTxns = business accounts since January 1.
 const SPACES = {
-  home: { title: "Patterson Spending", tabs: [["month", "This Month"], ["goals", "Our Plan"], ["where", "Where It Goes"], ["worth", "Net Worth & Debt"], ["plan", "Debt Plan"], ["bills", "Bills"], ["rewards", "Rewards"], ["grow", "Grow"], ["fun", "Fun Facts"], ["ask", "Ask"]] },
+  home: { title: "Patterson Spending", tabs: [["month", "This Month"], ["goals", "Our Plan"], ["where", "Where It Goes"], ["worth", "Net Worth & Debt"], ["bills", "Bills"], ["rewards", "Rewards"], ["grow", "Grow"], ["fun", "Fun Facts"], ["ask", "Ask"]] },
   biz: { title: "Get In Tune", sub: "Therapy & coaching for life's big changes", tabs: [["biz:overview", "Overview"], ["goals", "Our Plan"], ["biz:statements", "Statements"], ["biz:invoices", "Invoices"], ["biz:mileage", "Mileage"], ["biz:taxes", "Taxes"], ["biz:setup", "Setup"], ["biz:fun", "Fun Facts"], ["ask", "Ask"]] },
 };
 const S = { growView: "suggest", rewards: [], rwEdit: null, rwCardEdit: null, rwView: "credits", rwOpen: new Set(), rwLog: null, space: "home", lastTab: { home: "month", biz: "biz:overview" }, chatBy: { home: [], biz: [] }, tab: "month", questions: [], me: null, accounts: [], txns: [], allTxns: [], bizTxns: [], balances: [], budgets: [], bills: [], plan: null, goals: null, cashplan: null, subsSheet: null, slots: [], sessions: [], sitesMeta: null, billing: [], meta: null, db: null, canWrite: true,
@@ -369,6 +369,7 @@ try { const sp = localStorage.getItem("ps-space"); if (SPACES[sp]) S.space = sp;
 if (/^#(biz|getintune)$/.test(location.hash)) S.space = "biz";
 else if (/^#(month|goals|where|worth|plan|bills|rewards|grow|fun)$/.test(location.hash)) { S.space = "home"; S.lastTab.home = location.hash.slice(1); }
 function setTab(key) { // "month" | "ask" | "biz:invoices" ...
+  if (key === "plan") key = "goals"; // the Debt Plan tab is part of Our Plan now
   S.lastTab[S.space] = key;
   if (key.startsWith("biz:")) { S.tab = "biz"; S.bizSub = key.slice(4); } else S.tab = key;
   try { localStorage.setItem("ps-lasttab", JSON.stringify(S.lastTab)); } catch (e) {}
@@ -1091,7 +1092,7 @@ function planLineRows(kind) {
       <button class="btn link" data-plan-del="${kind}|${esc(l.id)}" aria-label="Remove ${esc(l.name)}">Remove</button></div></div>`
     : `<div class="acct"><div>${esc(l.name)}</div><div class="num">${usd0.format(+l.amount || 0)}</div></div>`).join("");
 }
-function viewPlan() {
+function debtSections() { // what was the Debt Plan tab, folded into Our Plan in Dec 2026 (its Pay-this-month table is Our Plan's card payments now)
   const p = debtPlan(), lm = lastMonthLeft(), promos = p.rows.filter(r => r.live).sort((x, y) => x.days - y.days);
   const alerts = promoAlerts(p), hasPlan = planLines("income").length + planLines("spending").length > 0;
   const promoTotal = promos.reduce((t, r) => t + r.promoBal, 0), charging = p.rows.filter(r => r.interestBal > 0 && r.rate > 0);
@@ -1109,24 +1110,20 @@ function viewPlan() {
       <div class="num"><b>${usd0.format(r.need)}</b><div class="row-note">needed / month</div></div></div>`).join("") : `<p class="empty">No 0% promos entered. Add a promo end date to a card below.</p>`;
   const debtEdit = debtAccts().map(a => { const d = debtInfo(a);
     return `<div class="acct"><div>${debtName(a)}${a.payInFull ? ` <span class="pill">Paid in full monthly</span>` : ""}</div><div class="num">${usd0.format(d.bal)}</div>
-      <div class="edit">${acctEdit(a, "payment", "Minimum $")}${acctEdit(a, "apr", "APR now", "%")}${acctDate(a, "promoEnd", "0% ends")}${acctEdit(a, "regApr", "APR after", "%")}${acctEdit(a, "promoAmt", "On 0% $")}
+      <div class="edit">${acctEdit(a, "payment", "Minimum $")}${acctEdit(a, "dueDay", "Due day")}${acctEdit(a, "apr", "APR now", "%")}${acctDate(a, "promoEnd", "0% ends")}${acctEdit(a, "regApr", "APR after", "%")}${acctEdit(a, "promoAmt", "On 0% $")}
       ${S.canWrite ? `<label><input type="checkbox" id="pif-${esc(a.id)}" data-acct="${esc(a.id)}" data-field="payInFull" ${a.payInFull ? "checked" : ""} style="width:auto"> Paid in full monthly</label>` : ""}</div>
       ${d.ended && d.bal > 0 ? `<div class="row-note s-crit">The 0% ended ${fmtDay(a.promoEnd)}. Check the rate on a statement and update APR now, or clear the end date.</div>` : ""}</div>`; }).join("");
   return `
-  ${alerts.length ? `<div class="notice crit"><b>${alerts.join(". ")}.</b> That balance may be charging interest now. Check the card's app or statement, then update it under Debts below.</div>` : ""}
+  ${alerts.length ? `<div class="notice crit"><b>${alerts.join(". ")}.</b> That balance may be charging interest now. Check the card's app or statement, then update it under Card and loan details below.</div>` : ""}
+  <section class="panel"><div class="panel-head"><h2>How the cards are really doing</h2><p>From the bank, not the plan: money in and out of the household and Get In Tune accounts</p></div>
   <div class="figures">
-    ${p.useFam ? `<div class="fig"><div class="label">Debt paid down / month</div><div class="value ${p.paydown < 0 ? "s-crit" : "s-good"}">${p.paydown < 0 ? "−" : ""}${usd0.format(Math.abs(p.paydown))}</div><div class="sub">${p.paydown < 0 ? "The cards grew by about this much a month. " : ""}${usd0.format(p.inc)} in − ${usd0.format(p.fam.spend)} spent (incl. what went on cards) − ${usd0.format(p.fam.taxAside)} set aside for taxes${p.setAside ? ` − ${usd0.format(p.setAside)} savings` : ""}. Real family numbers, ${p.fam.months.length > 1 ? `average of ${p.fam.months.map(m => monthName(m, "short")).join(", ")}` : monthName(p.fam.months[0], "short")}. Card minimums ${usd0.format(p.mins)} come out of this${p.avail > 0 ? `, leaving ${usd0.format(p.avail)} extra` : ""}.</div></div>` : `<div class="fig"><div class="label">Extra for debt / month</div><div class="value ${p.avail < 0 ? "s-crit" : ""}">${hasPlan ? usd0.format(p.avail) : "—"}</div><div class="sub">${p.useFam ? `${usd0.format(p.inc)} in − ${usd0.format(p.fam.spend)} spent − ${usd0.format(p.fam.taxAside)} set aside for taxes${p.setAside ? ` − ${usd0.format(p.setAside)} savings` : ""} − ${usd0.format(p.mins)} card payments. Real family numbers, ${p.fam.months.length > 1 ? `average of ${p.fam.months.map(m => monthName(m, "short")).join(", ")}` : monthName(p.fam.months[0], "short")}${Math.abs(p.availPlan - p.avail) >= 1 && hasPlan ? ` · your typed plan said ${usd0.format(p.availPlan)}` : ""}`
+    ${p.useFam ? `<div class="fig"><div class="label">Debt paid down / month</div><div class="value ${p.paydown < 0 ? "s-crit" : "s-good"}">${p.paydown < 0 ? "−" : ""}${usd0.format(Math.abs(p.paydown))}</div><div class="sub">${p.paydown < 0 ? "The cards grew by about this much a month. " : ""}${usd0.format(p.inc)} in − ${usd0.format(p.fam.spend)} spent (incl. what went on cards) − ${usd0.format(p.fam.taxAside)} set aside for taxes${p.setAside ? ` − ${usd0.format(p.setAside)} savings` : ""}. Real family numbers, ${p.fam.months.length > 1 ? `average of ${p.fam.months.map(m => monthName(m, "short")).join(", ")}` : monthName(p.fam.months[0], "short")}. Card minimums ${usd0.format(p.mins)} come out of this${p.avail > 0 ? `, leaving ${usd0.format(p.avail)} extra` : ""}.</div></div>` : `<div class="fig"><div class="label">Old plan: extra / month</div><div class="value ${p.avail < 0 ? "s-crit" : ""}">${hasPlan ? usd0.format(p.avail) : "—"}</div><div class="sub">${p.useFam ? `${usd0.format(p.inc)} in − ${usd0.format(p.fam.spend)} spent − ${usd0.format(p.fam.taxAside)} set aside for taxes${p.setAside ? ` − ${usd0.format(p.setAside)} savings` : ""} − ${usd0.format(p.mins)} card payments. Real family numbers, ${p.fam.months.length > 1 ? `average of ${p.fam.months.map(m => monthName(m, "short")).join(", ")}` : monthName(p.fam.months[0], "short")}${Math.abs(p.availPlan - p.avail) >= 1 && hasPlan ? ` · your typed plan said ${usd0.format(p.availPlan)}` : ""}`
       : hasPlan ? `${usd0.format(p.inc)} in − ${usd0.format(p.out)} ${p.useReal ? "real spending" : "planned spending"} − ${usd0.format(p.mins)} minimums${p.useReal && Math.abs(p.availPlan - p.avail) >= 1 ? ` · your plan said ${usd0.format(p.availPlan)}` : ""}` : "Fill in your monthly plan below"}</div></div>`}
     <div class="fig"><div class="label">Total owed</div><div class="value">${usd0.format(p.owed)}</div><div class="sub">${plural(p.rows.length, "debt")}${charging.length ? ` · ${usd0.format(charging.reduce((t, r) => t + r.interestBal, 0))} charging interest` : ""}</div></div>
     <div class="fig"><div class="label">On 0% promos</div><div class="value">${usd0.format(promoTotal)}</div><div class="sub">${promos.length ? `Next ends ${fmtDay(promos[0].a.promoEnd)}` : "None entered"}</div></div>
     ${(() => { const f = lm && familyFor(lm.m); return f && (f.inc || f.out) ? `<div class="fig"><div class="label">Family left over last month</div><div class="value ${f.left < 0 ? "s-crit" : ""}">${usd0.format(f.left)}</div><div class="sub">${monthName(f.m, "short")}: ${usd0.format(f.inc)} in − ${usd0.format(f.out)} out, household and Get In Tune together (incl. ${usd0.format(f.bizIncome)} into Get In Tune)${f.todoN ? ` · ${plural(f.todoN, "business transaction")} still need a category` : ""}</div></div>` : ""; })()}
     <div class="fig"><div class="label">Left over last month</div><div class="value ${lm && lm.inc - lm.out < 0 ? "s-crit" : ""}">${lm && (lm.inc || lm.out) ? usd0.format(lm.inc - lm.out) : "—"}</div><div class="sub">${lm ? `${monthName(lm.m, "short")}, from the household accounts` : ""}</div></div>
   </div>
-  <section class="panel">
-    <div class="panel-head"><h2>Pay this month</h2><p>${p.useFam ? (p.avail > 0 ? "Minimums first, then the extra to the highest rate, then to the nearest 0% deadline" : p.paydown < 0 ? `<span class="s-crit">Pay the minimums. Spending is running ahead of income, so the cards are still growing: cutting spending is what frees up extra.</span>` : "Pay the minimums. After spending, there's nothing extra yet this month.") : !hasPlan ? "Minimums only until the monthly plan is filled in" : p.avail < 0 ? `<span class="s-crit">The plan is ${usd0.format(-p.avail)} short of the minimums</span>` : "Minimums first, then extra to the highest rate, then to the nearest 0% deadline"}</p></div>
-    ${missing ? `<div class="notice">${plural(missing, "debt")} ${missing === 1 ? "has" : "have"} no minimum payment yet. Add them under Debts below so the plan counts them.</div>` : ""}
-    ${table}
-    ${p.left >= 1 ? `<p class="privacy">${usd0.format(p.left)} more than every balance needs this month.</p>` : ""}
   </section>
   <div class="cols">
     <section class="panel">
@@ -1134,7 +1131,7 @@ function viewPlan() {
       ${promoHtml}
     </section>
     <section class="panel">
-      <div class="panel-head"><h2>Monthly plan</h2><p>What you expect each month. Change it any time.</p></div>
+      <details><summary><b>Old monthly plan</b> <span style="color:var(--muted)">· from your income and debt tracker sheet · tap to open</span></summary>
       <h3>Money in · ${usd0.format(lineSum("income"))}${p.useFam ? ` typed · ${usd0.format(p.inc)} real (household + Get In Tune, before taxes)` : ""}</h3>${planLineRows("income")}
       ${p.useFam ? `<p class="privacy">Debt paid down is using your <b>real family numbers</b>: what came into and went out of the household and Get In Tune accounts. The lines below are your typed plan, shown against the household's real spending. A line the bank numbers don't include (like savings moved to Pershing, or car insurance paid twice a year) needs <b>Add on top</b> ticked.</p>` : ""}
       <h3>Spending · ${usd0.format(p.planned)} planned${p.rs.has ? ` · ${usd0.format(p.rs.total)} real` : ""}</h3>
@@ -1146,10 +1143,10 @@ function viewPlan() {
         <label>$ / month<input id="planAmt" type="number" min="0" step="0.01" required placeholder="1250"></label>
         <button class="btn primary" type="submit">Add</button></form>` : ""}
       <p class="privacy">Money in is after taxes. Leave card payments out of spending: the minimums come from Debts below. Real spending is the household accounts' synced spending (Get In Tune's accounts are left out), counted once per category, plus typed lines matched to no category.</p>
-    </section>
+    </details></section>
   </div>
   <section class="panel">
-    <div class="panel-head"><h2>Debts</h2><p>Banks don't send minimums or promo dates, so they're typed in here</p></div>
+    <div class="panel-head"><h2>Card and loan details</h2><p>Banks don't send minimums, due days, rates or promo dates, so they're typed in here</p></div>
     ${debtEdit || `<p class="empty">No cards or loans yet.</p>`}
     ${p.payInFull.length ? `<p class="privacy">${plural(p.payInFull.length, "card")} marked paid in full monthly ${p.payInFull.length === 1 ? "is" : "are"} left out of the plan.</p>` : ""}
     <p class="privacy">General guidance from your own numbers, not financial advice.</p>
@@ -1277,17 +1274,18 @@ function viewGoals() {
     <section class="panel">
       <div class="panel-head"><h2>Get In Tune budget</h2><p>${usd0.format(bizSpent)} of ${usd0.format(bizPlan)} this month</p></div>
       ${bizLineSpent.map(({ l, spent: sp }) => { const { st, html } = bar(sp, +l.amount || 0);
-        return `<div class="budget-row"><div class="name">${esc(l.name)}${st ? `<span class="status s-${st[0]}">${st[1]}</span>` : ""}<div class="row-note">${esc((l.cats || []).join(", "))}</div></div>
+        return `<div class="budget-row clickable" data-detail="cats" data-key="${esc(l.name)}" data-cats="${esc((l.cats || []).join("|"))}" data-budget="${+l.amount || 0}" data-dmonth="${thisMonth}" data-scope="biz" role="button" tabindex="0"><div class="name">${esc(l.name)}${st ? `<span class="status s-${st[0]}">${st[1]}</span>` : ""}<div class="row-note">${esc((l.cats || []).join(", "))}</div></div>
           <div class="nums">${usd0.format(sp)} of ${S.canWrite ? `<input class="limit-input" type="number" min="0" step="10" inputmode="decimal" id="bizline-${esc(l.id)}" data-bizline="${esc(l.id)}" value="${+l.amount || 0}" aria-label="Monthly budget for ${esc(l.name)}">` : usd0.format(+l.amount || 0)}</div>${html}</div>`; }).join("")}
-      ${otherSpent >= 1 ? `<div class="budget-row"><div class="name">Everything else<div class="row-note">${esc(otherCats.filter(c => bizSpentIn([c]) >= 1).join(", "))}</div></div><div class="nums">${usd0.format(otherSpent)}</div></div>` : ""}
+      ${otherSpent >= 1 ? `<div class="budget-row clickable" data-detail="cats" data-key="Everything else" data-cats="${esc(otherCats.join("|"))}" data-dmonth="${thisMonth}" data-scope="biz" role="button" tabindex="0"><div class="name">Everything else<div class="row-note">${esc(otherCats.filter(c => bizSpentIn([c]) >= 1).join(", "))}</div></div><div class="nums">${usd0.format(otherSpent)}</div></div>` : ""}
     </section>
   </div>
   <section class="panel">
     <div class="panel-head"><h2>Card payments this month</h2><p>Minimums first, then the extra to the highest rate. Goal: ${usd0.format(+g.cardGoal.home || 0)} household + ${usd0.format(+g.cardGoal.biz || 0)} Get In Tune a month, minimums included.</p></div>
     ${minTable(gh, "Household")}${minTable(gb, "Get In Tune")}
     ${gh.rows.length + gb.rows.length ? "" : `<p class="empty">No card balances to pay down. 🎉</p>`}
-    <p class="privacy">Cards marked "paid in full monthly" on Debt Plan aren't listed: pay their whole statement. Set minimums and rates on Debt Plan.</p>
+    <p class="privacy">Cards marked "paid in full monthly" aren't listed: pay their whole statement. Set minimums, due days and rates under Card and loan details below.</p>
   </section>
+  ${debtSections()}
   <section class="panel">
     <div class="panel-head"><h2>Goals and alerts</h2><p>The morning sync uses these numbers for the phone alerts</p></div>
     <div class="acct"><div>Paid to household cards each month</div><div class="num">${goalInput("cardGoal.home", g.cardGoal.home, "Household card goal")}</div></div>
@@ -1755,8 +1753,8 @@ function suggestions() {
   if (intTotal >= 25) add(90, "💸", `${usd0.format(intTotal)} in card interest over 90 days`, `That's about ${usd0.format(intTotal * 4)} a year. Paying each statement balance in full by its due date stops new interest. Turning on autopay for the full statement balance makes it automatic.`, `Which cards charged us interest lately, and how do we stop it?`, "bills");
   // 1b. 0% promos that ended, or end within 4 months with the plan falling short
   { const dp = debtPlan(), gone = dp.rows.filter(r => r.ended && r.bal > 0), soon = dp.rows.filter(r => r.live && r.days <= 120 && r.short >= 1);
-    if (gone.length) add(130, "⏰", `${gone.map(r => esc(r.a.name)).join(" and ")}: 0% promo ended`, `The promo end date${gone.length > 1 ? "s" : ""} entered on Debt Plan ${gone.length > 1 ? "have" : "has"} passed, so ${gone.length > 1 ? "those balances" : "that balance"} may be charging interest now. Check the card's app and update the rate.`, null, "plan");
-    if (soon.length) add(110, "⏳", `0% ends soon on ${soon.map(r => esc(r.a.name)).join(" and ")}`, soon.map(r => `${usd0.format(r.promoBal)} ends ${fmtDay(r.a.promoEnd)} and needs ${usd0.format(r.need)}/month to clear in time; the plan pays ${usd0.format(r.promoPaid)}`).join(". ") + ". A new 0% balance transfer or a bigger payment now can keep it from charging interest.", `Our 0% promo on ${soon[0].a.name} ends ${fmtDay(soon[0].a.promoEnd)} and we can't clear it in time. What are our options?`, "plan"); }
+    if (gone.length) add(130, "⏰", `${gone.map(r => esc(r.a.name)).join(" and ")}: 0% promo ended`, `The promo end date${gone.length > 1 ? "s" : ""} entered on Our Plan ${gone.length > 1 ? "have" : "has"} passed, so ${gone.length > 1 ? "those balances" : "that balance"} may be charging interest now. Check the card's app and update the rate.`, null, "goals");
+    if (soon.length) add(110, "⏳", `0% ends soon on ${soon.map(r => esc(r.a.name)).join(" and ")}`, soon.map(r => `${usd0.format(r.promoBal)} ends ${fmtDay(r.a.promoEnd)} and needs ${usd0.format(r.need)}/month to clear in time; the plan pays ${usd0.format(r.promoPaid)}`).join(". ") + ". A new 0% balance transfer or a bigger payment now can keep it from charging interest.", `Our 0% promo on ${soon[0].a.name} ends ${fmtDay(soon[0].a.promoEnd)} and we can't clear it in time. What are our options?`, "goals"); }
   // 2. emergency cushion
   if (months != null && spend > 0) {
     if (months < 3) add(85, "🛟", "Build an emergency cushion", `Your cash covers about ${months.toFixed(1)} months of spending (${usd0.format(spend)} a month on average). A common target is 3–6 months, about ${usd0.format(spend * 3)}–${usd0.format(spend * 6)}, kept in savings.`, `How fast could we build a 3-month emergency fund, and which spending should we trim to get there?`, "worth");
@@ -2653,7 +2651,7 @@ function proposeTools(reply) {
     { name: "propose_update_account", description: "Propose updating an account's APR, credit limit, minimum monthly payment, 0% promo (end date, rate after, amount on the promo) or paid-in-full status, as used by the Debt Plan. A balance can only be set on accounts added by hand (the bank sync owns the rest); for debts give the amount owed as a positive number. One call per account; to change several accounts, call it once for each.",
       inputSchema: { type: "object", properties: { account_name: { type: "string", description: "Name, optionally with last 4 digits" }, apr: { type: "number", description: "Rate now, % (0 during a 0% promo)" }, credit_limit: { type: "number" }, monthly_payment: { type: "number", description: "Minimum monthly payment" }, balance: { type: "number" },
         promo_end: { type: "string", description: "Date the 0% promo ends, YYYY-MM-DD, or \"none\" to clear it" }, rate_after: { type: "number", description: "APR % once the promo ends" }, promo_amount: { type: "number", description: "Part of the balance on the 0% promo, when only part is; 0 means the whole balance" },
-        pay_in_full: { type: "boolean", description: "True if the statement is paid in full every month (left out of the Debt Plan)" } }, required: ["account_name"] },
+        pay_in_full: { type: "boolean", description: "True if the statement is paid in full every month (left out of the debt payoff plan)" } }, required: ["account_name"] },
       execute({ account_name, apr, credit_limit, monthly_payment, balance, promo_end, rate_after, promo_amount, pay_in_full }) {
         const a = findByName(S.accounts, account_name, "accounts"), patch = {}, parts = [];
         if (apr != null) { patch.apr = money(apr); parts.push(`APR ${patch.apr}%`); }
@@ -2689,7 +2687,7 @@ function proposeTools(reply) {
             else await db.collection("slots").add({ who: "", rate: 0, subRate: 0, note: "", ...patch, active: true }); }
         });
       } }]),
-    { name: "propose_set_plan_lines", description: "Propose adding or changing lines in the Debt Plan's monthly plan: money coming in each month (after taxes) and planned monthly spending. Card payments are never spending lines; minimums come from the accounts. A line with the same name is replaced; an amount of 0 removes it. Put all the lines in one call.",
+    { name: "propose_set_plan_lines", description: "Propose adding or changing lines in the old monthly plan (on the Our Plan tab): money coming in each month (after taxes) and planned monthly spending. Card payments are never spending lines; minimums come from the accounts. A line with the same name is replaced; an amount of 0 removes it. Put all the lines in one call.",
       inputSchema: { type: "object", properties: { lines: { type: "array", items: { type: "object", properties: { kind: { type: "string", enum: ["income", "spending"] }, name: { type: "string" }, monthly_amount: { type: "number" }, categories: { type: "array", items: { type: "string", enum: SPEND_CATS }, description: "Spending lines only: the bank categories this line covers, so the plan can show what's really spent. [] means none (paid by transfer, like rent). Leave out to keep the current matching." } }, required: ["kind", "name", "monthly_amount"] } } }, required: ["lines"] },
       execute({ lines }) {
         const ls = (Array.isArray(lines) ? lines : []).slice(0, 40).map(l => ({ kind: l?.kind === "income" ? "income" : l?.kind === "spending" ? "spending" : null, name: String(l?.name || "").trim().slice(0, 60), amount: money(l?.monthly_amount), cats: l?.kind === "spending" && Array.isArray(l?.categories) ? SPEND_CATS.filter(c => l.categories.includes(c)) : undefined }));
@@ -2824,6 +2822,7 @@ function scrollThread() { const t = document.getElementById("thread"); if (t) t.
 const detailAttrs = (kind, key, month, scope = "home") => `data-detail="${kind}" data-key="${esc(key)}" data-dmonth="${esc(month)}" data-scope="${scope}" role="button" tabindex="0"`;
 function detailRows(d) {
   const inPeriod = t => d.month === "ytd" ? t.date >= yearStart : t.date?.startsWith(d.month);
+  if (d.cats) return (d.scope === "biz" ? S.bizTxns : S.txns).filter(t => inPeriod(t) && d.cats.includes(t.category));
   if (d.scope === "biz") return S.bizTxns.filter(t => inPeriod(t) && (d.kind === "cat" ? t.category === d.key : (t.payee || t.description || "").trim() === d.key));
   return S.txns.filter(t => inPeriod(t) && (d.kind === "cat" ? t.category === d.key : (t.payee || t.description || "").trim() === d.key && isSpend(t)));
 }
@@ -2833,9 +2832,9 @@ function detailHtml() {
   const out = -rows.reduce((a, t) => a + t.amount, 0), period = d.month === "ytd" ? `${year} so far` : monthName(d.month);
   const income = d.scope === "biz" ? BIZ_INCOME.includes(d.key) : d.key === "Income";
   const shown = income ? -out : out;
-  const budget = d.scope === "home" && d.kind === "cat" ? +S.budgets.find(b => b.category === d.key)?.limit || 0 : 0;
+  const budget = d.budget || (d.scope === "home" && d.kind === "cat" ? +S.budgets.find(b => b.category === d.key)?.limit || 0 : 0);
   const merchants = new Map();
-  if (d.kind === "cat") for (const t of rows) { const k = (t.payee || t.description || "Unknown").trim(); const m = merchants.get(k) || { n: 0, v: 0 }; m.n++; m.v -= t.amount; merchants.set(k, m); }
+  if (/^cats?$/.test(d.kind)) for (const t of rows) { const k = (t.payee || t.description || "Unknown").trim(); const m = merchants.get(k) || { n: 0, v: 0 }; m.n++; m.v -= t.amount; merchants.set(k, m); }
   const top = [...merchants.entries()].sort((a, b) => Math.abs(b[1].v) - Math.abs(a[1].v)).slice(0, 6);
   const acct = new Map(S.accounts.map(a => [a.id, a]));
   const cats = d.scope === "biz" ? BIZ_CATEGORIES : CATEGORIES;
@@ -2844,11 +2843,11 @@ function detailHtml() {
   const st = budget ? budgetStatus(shown, budget) : null;
   return `<div class="sheet-backdrop" data-close-detail></div>
   <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
-    <div class="sheet-head"><div><h2 id="sheetTitle">${esc(d.key)}</h2><p>${esc(period)}${d.scope === "biz" ? " · business" : ""}</p></div><button class="btn" data-close-detail aria-label="Close">Close</button></div>
+    <div class="sheet-head"><div><h2 id="sheetTitle">${esc(d.key)}</h2><p>${esc(period)}${d.scope === "biz" ? " · business" : ""}${d.cats && d.cats.length > 1 ? ` · ${esc(d.cats.join(", "))}` : ""}</p></div><button class="btn" data-close-detail aria-label="Close">Close</button></div>
     <div class="figures">
-      <div class="fig"><div class="label">${income ? "Received" : "Spent"}</div><div class="value">${usd.format(shown)}</div><div class="sub">${plural(rows.length, d.kind === "cat" ? "transaction" : "purchase")}</div></div>
+      <div class="fig"><div class="label">${income ? "Received" : "Spent"}</div><div class="value">${usd.format(shown)}</div><div class="sub">${plural(rows.length, /^cats?$/.test(d.kind) ? "transaction" : "purchase")}</div></div>
       ${budget ? `<div class="fig"><div class="label">Budget</div><div class="value">${usd0.format(budget)}</div><div class="sub"><span class="status s-${st[0]}" style="margin:0">${budget - shown >= 0 ? `${usd0.format(budget - shown)} left` : `${usd0.format(shown - budget)} over`}</span></div></div>` : ""}
-      ${rows.length ? `<div class="fig"><div class="label">Average</div><div class="value">${usd0.format(shown / rows.length)}</div><div class="sub">per ${d.kind === "cat" ? "transaction" : "purchase"}</div></div>` : ""}
+      ${rows.length ? `<div class="fig"><div class="label">Average</div><div class="value">${usd0.format(shown / rows.length)}</div><div class="sub">per ${/^cats?$/.test(d.kind) ? "transaction" : "purchase"}</div></div>` : ""}
     </div>
     ${rows.length ? (() => { const cm = catMath(rows), out1 = income ? cm.refunds : cm.charges, back = income ? cm.charges : cm.refunds;
       const n1 = income ? cm.nRefunds : cm.nCharges, n2 = income ? cm.nCharges : cm.nRefunds;
@@ -2868,7 +2867,8 @@ function detailHtml() {
   </section>`;
 }
 function openDetail(el) {
-  S.detail = { kind: el.dataset.detail, key: el.dataset.key, month: el.dataset.dmonth, scope: el.dataset.scope || "home" };
+  S.detail = { kind: el.dataset.detail, key: el.dataset.key, month: el.dataset.dmonth, scope: el.dataset.scope || "home",
+    cats: el.dataset.cats ? el.dataset.cats.split("|") : null, budget: +el.dataset.budget || 0 }; // cats: a budget line covering several categories
   S.detailReturn = el.id || null; render(true);
   document.body.style.overflow = "hidden";
   document.querySelector(".sheet .btn[data-close-detail]")?.focus();
@@ -2891,7 +2891,7 @@ function render(force) {
   else if (S.accounts.some(a => a.demo)) notice = `<div class="notice">These are <b>example numbers</b> so you can try the layout. Your real accounts replace them after the first bank sync.</div>`;
   if (!S.db && !S.error) { app.innerHTML = notice + `<div class="empty">Sign in to claude.ai to see the household numbers.</div>`; return; }
   if (!S.ready.accounts || !S.ready.txns) { app.innerHTML = `<div class="empty">Loading your household numbers…</div>`; return; }
-  const v = { month: viewMonth, goals: viewGoals, where: viewWhere, worth: viewWorth, plan: viewPlan, bills: viewBills, rewards: viewRewards, grow: viewGrow, fun: viewFun, biz: viewBiz, ask: viewAsk }[S.tab] || (S.space === "biz" ? viewBiz : viewMonth);
+  const v = { month: viewMonth, goals: viewGoals, where: viewWhere, worth: viewWorth, plan: viewGoals, bills: viewBills, rewards: viewRewards, grow: viewGrow, fun: viewFun, biz: viewBiz, ask: viewAsk }[S.tab] || (S.space === "biz" ? viewBiz : viewMonth);
   app.innerHTML = notice + v() + detailHtml();
 }
 function renderChip() {
