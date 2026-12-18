@@ -1257,6 +1257,7 @@ function viewGoals() {
     ${fig("Paid to cards", usd0.format(paidHome + paidBiz), `goal ${usd0.format(cardGoal)} this month · home ${usd0.format(paidHome)}, business ${usd0.format(paidBiz)}`, paidHome + paidBiz >= cardGoal ? "s-good" : "")}
     ${fig("Get In Tune money in", usd0.format(income), `needs about ${usd0.format(+g.bizIncomeGoal || 0)} a month · ${income >= (+g.bizIncomeGoal || 0) * pace ? `<span class="s-good">on pace</span>` : `<span class="s-warn">behind pace for day ${today.getDate()}</span>`}`)}
   </div>
+  ${extraPanel()}
   <section class="panel">
     <div class="panel-head"><h2>Pay off what we spend, every Friday</h2><p>Last week = ${fmtDay(wk.last[0])} to ${fmtDay(wk.last[1])}. Each Friday, pay each card's <b>Last week</b> amount from checking. Paid since ${fmtDay(wk.fri)} turns green once it's covered.</p></div>
     ${wkTable(wk.home, "Household cards")}${wkTable(wk.biz, "Get In Tune cards")}
@@ -1293,8 +1294,46 @@ function viewGoals() {
     <div class="acct"><div>Get In Tune money in each month</div><div class="num">${goalInput("bizIncomeGoal", g.bizIncomeGoal, "Business income goal", 100)}</div></div>
     <div class="acct"><div>Share of business income for taxes (%)</div><div class="num">${goalInput("taxPct", g.taxPct, "Tax share", 1)}</div></div>
     <div class="acct"><div>Yearly-bills savings each month</div><div class="num">${goalInput("billsSavings", g.billsSavings, "Yearly bills savings")}</div></div>
+    <div class="acct"><div>Cushion to keep in household checking</div><div class="num">${goalInput("cushion.home", numOr(g.cushion?.home, CASH_CUSHION), "Household cushion", 100)}</div></div>
+    <div class="acct"><div>Cushion to keep in Get In Tune checking</div><div class="num">${goalInput("cushion.biz", numOr(g.cushion?.biz, 3000), "Business cushion", 100)}</div></div>
     <div class="acct"><div>Tell me about any single charge over</div><div class="num">${goalInput("bigCharge", g.bigCharge, "Big charge alert")}</div></div>
     <p class="privacy">Phone alerts from the 5:49am sync: a budget reaching 75% before the 20th, or going over · any charge over the amount above · a new subscription · new charges on a card that carries a balance · a card due in 3 days (with its minimum) · business or household pay landing (what to move to taxes or savings) · Fridays: last week's charges per card · the 1st: last month's report card and where this month's extra goes · the 15th: business money in behind pace.</p>
+  </section>`;
+}
+// "Do we have extra?": what's safe to put toward something now, from the Cash this month forecast (Bills tab), kept on the
+// careful side. Household: the lowest balance expected before the month ends − a cushion − card charges not yet paid off
+// (last week's not covered since Friday + this week's) − what's left in the household budgets (it will be charged and paid off).
+// Get In Tune: lowest expected − a cushion − the tax share of this month's business income (assumed still in checking).
+function extraNow() {
+  const c = cashPlan(), g = goals(), cush = { home: numOr(g.cushion?.home, CASH_CUSHION), biz: numOr(g.cushion?.biz, 3000) };
+  const low = side => { let v = c.start[side], d = todayKey; for (const w of c.weeks) if (w.endBal[side] < v) { v = w.endBal[side]; d = w.to; } return { v, d }; };
+  const wk = weeklyPayoff(), unpaid = wk.home.reduce((t, r) => t + Math.max(0, r.last - r.paid) + Math.max(0, r.now), 0);
+  const budgetTotal = S.budgets.reduce((t, b) => t + (+b.limit || 0), 0), budgetLeft = Math.max(0, budgetTotal - total(spendByCat(thisMonth)));
+  const taxHold = bizIncomeNow() * (+g.taxPct || 0) / 100;
+  const lh = low("home"), lb = low("biz");
+  const home = { low: lh, cushion: cush.home, minus: [["Card charges not paid off yet", unpaid], ["Left in this month's budgets", budgetLeft]] };
+  const biz = { low: lb, cushion: cush.biz, minus: [[`Taxes on this month's income (${+g.taxPct || 0}%)`, taxHold]] };
+  for (const x of [home, biz]) x.safe = x.low.v - x.cushion - x.minus.reduce((t, [, v]) => t + v, 0);
+  const top = [...goalPayments(false).rows, ...goalPayments(true).rows].filter(d => d.rate > 0).sort((a, b) => b.rate - a.rate)[0];
+  return { home, biz, top, endHome: c.end.home, endBiz: c.end.biz };
+}
+function extraPanel() {
+  const x = extraNow();
+  const side = (label, e) => `<div>
+    <div class="label" style="text-transform:uppercase;font-size:.75rem;letter-spacing:.06em;color:var(--muted)">${label}</div>
+    <div class="value" style="font-size:1.8rem;font-weight:700"><span class="${e.safe >= 1 ? "s-good" : "s-crit"}">${e.safe >= 1 ? usd0.format(e.safe) : "No extra"}</span></div>
+    <div class="breakdown" style="margin-top:6px">
+      <div><span>Lowest expected before the month ends <small>${e.low.d === todayKey ? "today" : `week ending ${fmtDay(e.low.d)}`}</small></span><b>${usd0.format(e.low.v)}</b></div>
+      <div><span>Cushion to keep</span><b>− ${usd0.format(e.cushion)}</b></div>
+      ${e.minus.map(([n, v]) => `<div><span>${esc(n)}</span><b>− ${usd0.format(v)}</b></div>`).join("")}
+      <div class="total"><span>${e.safe >= 1 ? "Safe to move now" : "Short by"}</span><b>${usd0.format(Math.abs(e.safe))}</b></div>
+    </div></div>`;
+  const any = x.home.safe >= 1 || x.biz.safe >= 1;
+  return `<section class="panel">
+    <div class="panel-head"><h2>Do we have extra?</h2><p>What's safe to put toward something right now, after everything expected this month</p></div>
+    <div class="cols" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">${side("Household", x.home)}${side("Get In Tune", x.biz)}</div>
+    <p class="meta" style="margin-top:10px">${any ? `Where extra does the most: ${x.top ? `<b>${esc(x.top.a.name)}${x.top.a.last4 ? " ·" + esc(x.top.a.last4) : ""}</b> (${x.top.rate}% interest)` : "the card with the highest rate"}, then the yearly-bills savings. Move it only after this week's Friday payoff.` : "Nothing extra to move right now. Stick to the minimums and the Friday payoff, and check back next week: this updates every morning."}</p>
+    <p class="privacy">From the Cash this month forecast on Bills (deposits and payments expected like last month), on the careful side. Change the cushions under Goals and alerts below. A one-off payment you plan to make can be added on Bills so it's counted here.</p>
   </section>`;
 }
 async function saveGoals(patch, msg) {
@@ -1303,6 +1342,7 @@ async function saveGoals(patch, msg) {
 function goalsSnapshot() { // for Ask
   const g = goals(), wk = weeklyPayoff(), gh = goalPayments(false), gb = goalPayments(true);
   const lines = [`Goals: pay ${usd0.format(+g.cardGoal.home || 0)} a month to household cards and ${usd0.format(+g.cardGoal.biz || 0)} to Get In Tune cards (minimums included); Get In Tune needs about ${usd0.format(+g.bizIncomeGoal || 0)} a month in; move ${g.taxPct}% of business income to taxes; ${usd0.format(+g.billsSavings || 0)}/month to yearly-bills savings.`,
+    (() => { const x = extraNow(); return `Do we have extra (safe to move now, careful estimate from the cash forecast): household ${usd0.format(x.home.safe)} (lowest expected ${usd0.format(x.home.low.v)} − cushion ${usd0.format(x.home.cushion)}${x.home.minus.map(([n, v]) => ` − ${n.toLowerCase()} ${usd0.format(v)}`).join("")}); Get In Tune ${usd0.format(x.biz.safe)} (lowest expected ${usd0.format(x.biz.low.v)} − cushion ${usd0.format(x.biz.cushion)}${x.biz.minus.map(([n, v]) => ` − ${n.toLowerCase()} ${usd0.format(v)}`).join("")}). Negative means short.`; })(),
     `This month so far: paid ${usd0.format(paidThisMonth(false))} to household cards and ${usd0.format(paidThisMonth(true))} to Get In Tune cards; Get In Tune money in ${usd0.format(bizIncomeNow())}.`,
     `Friday card payoff, last week (${wk.last[0]} to ${wk.last[1]}): ${[...wk.home, ...wk.biz].map(r => `${r.a.name}${r.a.last4 ? " ·" + r.a.last4 : ""}${ownerOf(r.a) ? ` (${ownerOf(r.a)})` : ""} ${usd.format(Math.max(0, r.last))}`).join(", ") || "no charges"}.`];
   for (const [gp, side] of [[gh, "household"], [gb, "Get In Tune"]]) for (const d of gp.rows) lines.push(`- ${side} ${d.a.name}${d.a.last4 ? " ·" + d.a.last4 : ""}${ownerOf(d.a) ? ` (${ownerOf(d.a)})` : ""}: minimum ${usd0.format(d.min)}${d.extra >= 1 ? `, plan's extra +${usd0.format(d.extra)}` : ""}${d.rate ? `, ${d.rate}%` : ""}`);
@@ -3041,7 +3081,8 @@ app.addEventListener("change", e => {
   if (t.id === "catFilter") { S.catFilter = t.value; document.getElementById("txnList").innerHTML = txnTable(S.whereMonth || thisMonth); return; }
   if (t.dataset.goal) {
     const v = Math.max(0, parseFloat(t.value) || 0), f = t.dataset.goal;
-    saveGoals(f.startsWith("cardGoal.") ? { cardGoal: { ...goals().cardGoal, [f.slice(9)]: v } } : { [f]: v }, "Goal saved"); return;
+    const [k, sub] = f.split(".");
+    saveGoals(sub ? { [k]: { ...(goals()[k] || {}), [sub]: v } } : { [k]: v }, "Goal saved"); return;
   }
   if (t.dataset.bizline) {
     const v = Math.max(0, parseFloat(t.value) || 0);
