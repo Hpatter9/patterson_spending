@@ -8,7 +8,8 @@ business income check. Goals come from meta/goals (the "Our Plan" tab); GOALS_DE
 Usage:
   python -m sync.guardrails --existing out/existing [--sync out/sync.json] [--today 2027-01-08] [--out out/alerts.json]
 
-Writes {"lines": [...], "push": "<one notification's text>"}; push is "" when there's nothing to say.
+Writes {"lines": [...], "push": "<one notification's text>", "home_lines": [...], "home": "<household-only text>"};
+push and home are "" when there's nothing to say. "home" leaves out everything about Get In Tune (it's emailed to Hunter).
 """
 import argparse
 import calendar
@@ -115,13 +116,13 @@ def owed(a):
     return max(0.0, -(float(a.get("balance") or 0)))
 
 
-def budget_lines(data, today):
+def budget_lines(data, today, home=False):
     month, out = today.strftime("%Y-%m"), []
     checks = [(b["category"], float(b["limit"]), lambda txns, c=b["category"]: household_spent(txns, data["accounts"], month, c))
               for b in data["budgets"]]
     checks += [(f"Get In Tune {l['name']}", float(l.get("amount") or 0),
                 lambda txns, cats=tuple(l.get("cats") or ()): spent(txns, data["accounts"], month, cats, True))
-               for l in data["goals"].get("bizLines") or [] if float(l.get("amount") or 0) > 0]
+               for l in data["goals"].get("bizLines") or [] if float(l.get("amount") or 0) > 0 and not home]
     for name, limit, f in checks:
         was, now = f(data["before"]), f(data["after"])
         if was <= limit < now:
@@ -136,9 +137,11 @@ def suffix(n):
     return "th" if 11 <= n % 100 <= 13 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
 
 
-def card_due_lines(data, today):
+def card_due_lines(data, today, home=False):
     out = []
     for aid, a in data["accounts"].items():
+        if home and a.get("business"):
+            continue
         if a.get("type") not in ("credit", "loan") or not a.get("dueDay") or owed(a) <= 0:
             continue
         due = due_date(int(a["dueDay"]), today)
@@ -155,7 +158,7 @@ def card_due_lines(data, today):
     return out
 
 
-def new_charge_lines(data):
+def new_charge_lines(data, home=False):
     accounts, goals, out = data["accounts"], data["goals"], []
     posted = {tid: t for tid, t in data["new"].items() if not t.get("pending")}
     big = float(goals.get("bigCharge") or 0)
@@ -165,6 +168,8 @@ def new_charge_lines(data):
     balance_cards = {}
     for tid, t in sorted(posted.items(), key=lambda kv: kv[1].get("date", "")):
         a = accounts.get(t.get("accountId"), {})
+        if home and a.get("business"):
+            continue
         amt = -t.get("amount", 0)
         if big and amt >= big and t.get("category") not in NO_BIG_ALERT and is_purchase(t):
             out.append(f"Big charge: {money(amt, True)} at {short(t)} on {label(a)} ({t.get('category')}).")
@@ -182,7 +187,7 @@ def new_charge_lines(data):
     return out
 
 
-def payday_lines(data, today):
+def payday_lines(data, today, home=False):
     accounts, goals, out = data["accounts"], data["goals"], []
     pct = float(goals.get("taxPct") or 0)
     last_month = (today.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
@@ -192,7 +197,7 @@ def payday_lines(data, today):
         if t.get("pending") or t.get("amount", 0) <= 0:
             continue
         a = accounts.get(t.get("accountId"), {})
-        if a.get("business") and t.get("category") in BIZ_INCOME and pct:
+        if a.get("business") and t.get("category") in BIZ_INCOME and pct and not home:
             out.append(f"Get In Tune got {money(t['amount'], True)} ({t.get('category')}). "
                        f"Move {money(t['amount'] * pct / 100, True)} ({pct:g}%) to the tax savings account.")
         elif not a.get("business") and t.get("category") == INCOME and goals.get("billsSavings"):
@@ -202,13 +207,13 @@ def payday_lines(data, today):
     return out
 
 
-def friday_lines(data, today):
+def friday_lines(data, today, home=False):
     if today.weekday() != 4:
         return []
     start, end = (today - timedelta(days=7)).isoformat(), (today - timedelta(days=1)).isoformat()
     rows = []
     for aid, a in data["accounts"].items():
-        if a.get("type") != "credit":
+        if a.get("type") != "credit" or (home and a.get("business")):
             continue
         net = -sum(t.get("amount", 0) for t in data["after"].values()
                    if t.get("accountId") == aid and start <= t.get("date", "") <= end and not is_card_pay(t)
@@ -239,7 +244,7 @@ def extra_plan(data, business):
     return sum(mins.values()), steps
 
 
-def first_lines(data, today):
+def first_lines(data, today, home=False):
     if today.day != 1:
         return []
     accounts, goals = data["accounts"], data["goals"]
@@ -250,12 +255,13 @@ def first_lines(data, today):
     over = [f"{b['category']} {money(household_spent(data['after'], accounts, month, b['category']) - float(b['limit']))}"
             for b in data["budgets"] if household_spent(data["after"], accounts, month, b["category"]) > float(b["limit"])]
     paid = sum(t["amount"] for t in data["after"].values() if t.get("date", "").startswith(month) and is_card_pay(t)
-               and accounts.get(t.get("accountId"), {}).get("type") in ("credit", "loan"))
-    goal = float(goals["cardGoal"]["home"]) + float(goals["cardGoal"]["biz"])
+               and accounts.get(t.get("accountId"), {}).get("type") in ("credit", "loan")
+               and not (home and accounts.get(t.get("accountId"), {}).get("business")))
+    goal = float(goals["cardGoal"]["home"]) + (0 if home else float(goals["cardGoal"]["biz"]))
     lines = [f"{name} report card: household spent {money(total)}"
              + (f" of {money(budget)} budgeted" if budget else "")
              + (f" (over: {', '.join(over)})" if over else "") + f". Paid {money(paid)} to cards (goal {money(goal)})."]
-    for business, side in ((False, "household"), (True, "Get In Tune")):
+    for business, side in ((False, "household"),) + (() if home else ((True, "Get In Tune"),)):
         mins, steps = extra_plan(data, business)
         if steps:
             where = [f"{money(v)} on {label(a)}" + (f" ({a['apr']}%)" if a.get("apr") else "") for v, a in steps[:3]]
@@ -285,10 +291,11 @@ def short(t):
     return (t.get("payee") or t.get("description") or "unknown").strip()[:40]
 
 
-def alerts(data, today):
-    return (card_due_lines(data, today) + budget_lines(data, today) + new_charge_lines(data)
-            + payday_lines(data, today) + friday_lines(data, today) + first_lines(data, today)
-            + fifteenth_lines(data, today))
+def alerts(data, today, home=False):
+    """All alert lines; home=True leaves out everything about Get In Tune (Hunter's copy)."""
+    return (card_due_lines(data, today, home) + budget_lines(data, today, home) + new_charge_lines(data, home)
+            + payday_lines(data, today, home) + friday_lines(data, today, home) + first_lines(data, today, home)
+            + ([] if home else fifteenth_lines(data, today)))
 
 
 def push_text(lines):
@@ -309,10 +316,12 @@ def main(argv=None):
     p.add_argument("--out", default="out/alerts.json")
     args = p.parse_args(argv)
     today = date.fromisoformat(args.today) if args.today else date.today()
-    lines = alerts(load(args.existing, json.loads(Path(args.sync).read_text())), today)
+    data = load(args.existing, json.loads(Path(args.sync).read_text()))
+    lines, home = alerts(data, today), alerts(data, today, home=True)
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-    Path(args.out).write_text(json.dumps({"lines": lines, "push": push_text(lines) if lines else ""}, indent=1))
-    print(f"{len(lines)} alert lines -> {args.out}")  # never the lines themselves: they hold amounts
+    Path(args.out).write_text(json.dumps({"lines": lines, "push": push_text(lines) if lines else "",
+                                          "home_lines": home, "home": push_text(home) if home else ""}, indent=1))
+    print(f"{len(lines)} alert lines, {len(home)} household lines -> {args.out}")  # never the lines themselves: they hold amounts
     return 0
 
 

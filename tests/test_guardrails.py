@@ -104,6 +104,28 @@ class ReminderTest(unittest.TestCase):
         self.assertTrue(any(l.startswith("Get In Tune has brought in $5,000") for l in lines))
 
 
+class HouseholdCopyTest(unittest.TestCase):
+    """Hunter's emailed copy (home=True) keeps household alerts and leaves out everything about Get In Tune."""
+
+    def test_leaves_out_business(self):
+        goals = {"bizLines": [{"name": "Travel", "amount": 100, "cats": ["Travel & Meals"]}]}
+        accounts = {"c1": acct(name="Reserve", last4="1983", apr=28, payment=40),
+                    "k1": {"type": "checking", "balance": 500},
+                    "b1": {"type": "checking", "balance": 900, "business": True},
+                    "bc": acct(name="Biz Reserve", last4="7731", apr=18, payment=900, business=True)}
+        new = {"x": txn("bc", "2027-01-11", -450, "Travel & Meals"), "g": txn("b1", "2027-01-11", 5000, "Contract Income"),
+               "h": txn("k1", "2027-01-11", 3000, "Income"), "d": txn("c1", "2027-01-11", -300, "Dining")}
+        d = data({}, new, accounts=accounts, goals=goals)
+        everything, home = alerts(d, TODAY), alerts(d, TODAY, home=True)
+        self.assertTrue(any("Get In Tune" in l for l in everything))
+        self.assertTrue(any("7731" in l for l in everything))
+        self.assertFalse(any("Get In Tune" in l or "7731" in l or "tax savings" in l for l in home), home)
+        self.assertTrue(any(l.startswith("Big charge: $300.00") for l in home), home)
+        self.assertTrue(any(l.startswith("Pay landed") for l in home), home)
+        fifteenth = alerts(data({"g": txn("b1", "2027-01-05", 5000, "Contract Income")}), date(2027, 1, 15), home=True)
+        self.assertFalse(any("Get In Tune" in l for l in fifteenth), fifteenth)
+
+
 class PlumbingTest(unittest.TestCase):
     def test_push_text_stays_short(self):
         text = push_text([f"line {i} " + "x" * 100 for i in range(20)])
@@ -127,6 +149,8 @@ class PlumbingTest(unittest.TestCase):
             self.assertTrue(any(l.startswith("Over budget: Dining is at $130") for l in out["lines"]))
             self.assertTrue(any(l.startswith("Big charge: $60.00") for l in out["lines"]))
             self.assertTrue(out["push"])
+            self.assertEqual(out["home_lines"], out["lines"])  # nothing about Get In Tune here
+            self.assertTrue(out["home"])
             loaded = load(root, sync)
             self.assertEqual(loaded["accounts"]["c1"]["payment"], 40)  # the page's fields survive the sync
 
