@@ -1634,6 +1634,7 @@ const REWARD_CARDS = {
   csr: { name: "Chase Sapphire Reserve", prog: "ur", earn: { Dining: 3, Travel: 4 }, base: 1, perks: [
     { key: "travel", name: "Travel credit", amount: 300, per: "cardyear", autoTravel: true, match: /TRAVEL CREDIT/i, note: "Any travel purchase counts" },
     { key: "edit", name: "The Edit hotel credit", amount: 500, per: "year", match: /THE EDIT/i, note: "Up to $250 per prepaid 2-night stay booked through The Edit" },
+    { key: "selecthotels", name: "Select hotels credit (2026 only)", amount: 250, per: "year", until: "2026-12-31", match: /SELECT HOTEL|HOTEL CREDIT/i, note: "Prepaid Chase Travel stays at IHG, Montage, Pendry, Omni, Virgin, Minor or Pan Pacific hotels. A one-time 2026 benefit: book by Dec 31, 2026" },
     { key: "dining", name: "Exclusive Tables dining", amount: 150, per: "half", match: /DINING CREDIT|EXCLUSIVE TABLES/i, note: "Sapphire Reserve Exclusive Tables restaurants on OpenTable" },
     { key: "stubhub", name: "StubHub / viagogo", amount: 150, per: "half", match: /STUBHUB|VIAGOGO/i, note: "Activate in the Chase app first" },
     { key: "doordash", name: "DoorDash promos", amount: 25, per: "month", match: /DOORDASH.*(CREDIT|PROMO)/i, note: "Shows as promos in DoorDash with DashPass, so log it here" },
@@ -1684,7 +1685,7 @@ function rwProduct(a) { const d = rwDoc(`card_${a.id}`); return d?.product || CA
 function rwPerks(a) {
   const d = rwDoc(`card_${a.id}`) || {}, p = REWARD_CARDS[rwProduct(a)];
   const all = [...(p?.perks || []), ...Object.entries(d.custom || {}).filter(([, c]) => c).map(([key, c]) => ({ key, custom: true, ...c }))];
-  return all.map(k => ({ ...k, amount: d.perks?.[k.key]?.amount ?? k.amount, off: !!d.perks?.[k.key]?.off }));
+  return all.filter(k => !k.until || todayKey <= k.until).map(k => ({ ...k, amount: d.perks?.[k.key]?.amount ?? k.amount, off: !!d.perks?.[k.key]?.off }));
 }
 const lastDay = (y, m) => `${y}-${pad(m)}-${pad(new Date(y, m, 0).getDate())}`;
 function perkPeriod(per, anniv, at = todayKey) {

@@ -96,6 +96,7 @@ Household and business budget tracker for the Patterson family. Several Claude s
   - **Edit card** (under Cards) sets the card's product, renewal month and name.
   - **Card names.** The name is saved as `nickname` on the account doc. The sync never writes that field, and the page shows it everywhere in place of the bank's name (`bankName` keeps the original).
   - The Southwest Priority card's $75 travel credit ended in 2025, so it's not in the catalog.
+  - A perk can carry `until` (YYYY-MM-DD) and disappears after it: the Sapphire Reserve's one-time 2026 "select hotels" $250 credit (`selecthotels`) ends 2026-12-31.
   - A perk counts as used from whichever is more: matching statement credits on that card (the perk's `match` regex, positive amounts) or what was logged by hand.
   - Points balances aren't in SimpleFIN, so they're typed in. "Earned since" estimates points from purchases since then × the earn rates.
   - Ask sees the balances and the perks about to reset (`rewardsSnapshot()`).
