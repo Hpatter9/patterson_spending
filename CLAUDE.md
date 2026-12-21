@@ -27,7 +27,7 @@ Household and business budget tracker for the Patterson family. Several Claude s
 
 **Dashboard database collections:**
 - `accounts`: synced accounts. Ids starting `m_` were added by hand, and the sync never touches them. Business accounts carry `business: true`.
-- `transactions`, `balances/{date}`, `meta/sync`: written by the sync.
+- `transactions`, `balances/{date}`, `meta/sync`: written by the sync. A transaction id starting `m_split_` was added by hand to take someone else's share out of a charge (a positive amount in the charge's category, `manual: true`, not pending, so the sync never deletes or changes it).
 - `budgets`, `bills`, `rules`: edited on the page. A `rules` doc with `scope: "business"` is a business merchant rule. Picking a business category also moves her other not-yet-picked charges from the same merchant.
 - `invoices`, `mileage`, `taxPayments`, `meta/business`: Business tab.
 - `slots`, `sessions`, `meta/sites`, `billing`: Sites & subs (see below).
