@@ -3345,7 +3345,8 @@ app.addEventListener("change", e => {
     const key = merchantKey(txn);
     // Money coming in (a refund, or a friend paying you back by Venmo) is sorted once and not turned into a rule,
     // or every future Venmo would land in that category.
-    const learn = key.length >= 3 && !NOT_SPENDING.has(cat) && cat !== "Uncategorized" && (+txn?.amount || 0) < 0;
+    // Amazon sells everything, so one order's category says nothing about the next: sort it alone.
+    const learn = key.length >= 3 && key !== "AMAZON" && !NOT_SPENDING.has(cat) && cat !== "Uncategorized" && (+txn?.amount || 0) < 0;
     write(async db => {
       await db.doc(`transactions/${t.dataset.txn}`).update({ category: cat, categoryLocked: true });
       for (const sp of splitsOf(t.dataset.txn)) await db.doc(`transactions/${sp.id}`).update({ category: cat });
