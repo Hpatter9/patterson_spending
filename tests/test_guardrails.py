@@ -93,6 +93,12 @@ class ReminderTest(unittest.TestCase):
         self.assertIn("Friday payoff (Jan 8–Jan 14): Reserve ·1983 (Marlys) $45.00. Total $45.00.", lines)
         self.assertFalse(any("Friday" in l for l in alerts(data(before), TODAY)))
 
+    def test_friday_payoff_keeps_a_friends_share_on_the_card(self):
+        before = {"a": txn("c2", "2027-01-10", -100, "Dining"),
+                  "m_split_a": {**txn("c2", "2027-01-10", 40, "Dining"), "manual": True}}
+        lines = alerts(data(before), date(2027, 1, 15))
+        self.assertTrue(any("$100.00" in l for l in lines if l.startswith("Friday payoff")), lines)
+
     def test_first_of_month_report(self):
         before = {"a": txn("c1", "2027-01-05", -1000, "Dining"), "p": txn("c1", "2027-01-20", 300, "Transfer", payee="PAYMENT")}
         lines = alerts(data(before, budgets=[{"category": "Dining", "limit": 900}]), date(2027, 2, 1))

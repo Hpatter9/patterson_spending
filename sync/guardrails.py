@@ -216,7 +216,7 @@ def friday_lines(data, today, home=False):
         if a.get("type") != "credit" or (home and a.get("business")):
             continue
         net = -sum(t.get("amount", 0) for t in data["after"].values()
-                   if t.get("accountId") == aid and start <= t.get("date", "") <= end and not is_card_pay(t)
+                   if t.get("accountId") == aid and not t.get("manual") and start <= t.get("date", "") <= end and not is_card_pay(t)
                    and not (t.get("amount", 0) < 0 and CARD_INT.search(text(t))))
         if net >= 0.5:
             rows.append((net, a))
