@@ -556,7 +556,7 @@ function viewMonth() {
   const budgetTotal = S.budgets.reduce((a, b) => a + (+b.limit || 0), 0);
   const income = incomeFor(thisMonth), daysLeft = daysInMonth - today.getDate();
   const netWorth = H.reduce((a, x) => a + (+x.balance || 0), 0);
-  const upcoming = S.bills.filter(b => !billPaid(b)).map(b => ({ b, n: nextDue(b) })).sort((a, b) => a.n.date - b.n.date)[0];
+  const upcoming = S.bills.filter(b => b.from !== "biz" && !billPaid(b)).map(b => ({ b, n: nextDue(b) })).sort((a, b) => a.n.date - b.n.date)[0];
   const left = budgetTotal - spentTotal;
 
   const cats = [...new Set([...budgets.keys(), ...spent.keys()])].filter(c => !NOT_SPENDING.has(c))
@@ -982,14 +982,15 @@ function saveCashplan(patch, msg) { write(db => S.cashplan ? db.doc("meta/cashpl
 
 function viewBills() {
   const items = S.bills.map(b => ({ b, n: nextDue(b), paid: billPaid(b) })).sort((a, b) => (a.paid - b.paid) || (a.n.date - b.n.date));
-  const unpaid = items.filter(i => !i.paid), dueSoon = unpaid.filter(i => i.n.overdue || i.n.days <= 7);
-  const monthTotal = S.bills.reduce((a, b) => a + (+b.amount || 0), 0);
+  const ours = items.filter(i => i.b.from !== "biz"), biz = items.filter(i => i.b.from === "biz"); // Get In Tune's bills are listed but stay out of the household totals
+  const unpaid = ours.filter(i => !i.paid), dueSoon = unpaid.filter(i => i.n.overdue || i.n.days <= 7);
+  const sum = l => l.reduce((a, i) => a + (+i.b.amount || 0), 0), monthTotal = sum(ours), bizTotal = sum(biz);
   const acctOpts = homeAccts().filter(isLiability).map(a => `<option value="${esc(a.id)}">${esc(a.name)}${a.last4 ? " ·" + esc(a.last4) : ""}</option>`).join("");
   return `
   <div class="figures">
     <div class="fig"><div class="label">Due in the next 7 days</div><div class="value">${usd0.format(dueSoon.reduce((a, i) => a + (+i.b.amount || 0), 0))}</div><div class="sub">${dueSoon.length} bill${dueSoon.length === 1 ? "" : "s"}</div></div>
-    <div class="fig"><div class="label">Still to pay in ${monthName(thisMonth).split(" ")[0]}</div><div class="value">${usd0.format(unpaid.filter(i => i.n.date.getMonth() === today.getMonth()).reduce((a, i) => a + (+i.b.amount || 0), 0))}</div><div class="sub">${items.filter(i => i.paid).length} of ${items.length} paid</div></div>
-    <div class="fig"><div class="label">Monthly bills</div><div class="value">${usd0.format(monthTotal)}</div><div class="sub">${S.bills.filter(b => b.autopay).length} on autopay</div></div>
+    <div class="fig"><div class="label">Still to pay in ${monthName(thisMonth).split(" ")[0]}</div><div class="value">${usd0.format(unpaid.filter(i => i.n.date.getMonth() === today.getMonth()).reduce((a, i) => a + (+i.b.amount || 0), 0))}</div><div class="sub">${ours.filter(i => i.paid).length} of ${ours.length} paid</div></div>
+    <div class="fig"><div class="label">Household bills a month</div><div class="value">${usd0.format(monthTotal)}</div><div class="sub">${ours.filter(i => i.b.autopay).length} on autopay${bizTotal ? ` · Get In Tune pays ${usd0.format(bizTotal)} more` : ""}</div></div>
   </div>
   ${cashPanel()}
   <section class="panel">
